@@ -79,4 +79,17 @@ jobs:
           assert "access-control-allow-origin: https://xcxc84584-prog.github.io" in headers
           print("Public bootstrap health and CORS verified.")
           PY
+          CAP_URL="https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/capabilities"
+          CAP_STATUS=$(curl --silent --show-error --max-time 10 -H 'Origin: https://xcxc84584-prog.github.io' -o capabilities.json -w '%{http_code}' "$CAP_URL")
+          test "$CAP_STATUS" = 200
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data=json.loads(Path("capabilities.json").read_text())
+          assert data["version"] == 1
+          assert data["features"]["cloud_auth"]["available"] is False
+          assert data["features"]["local_gateway"]["available"] is False
+          assert data["local_gateway_exposed"] is False
+          print("Cloud capabilities verified.")
+          PY
           test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -X POST https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/auth/login)" = 404
