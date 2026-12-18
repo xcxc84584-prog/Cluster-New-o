@@ -16,6 +16,18 @@ class GatewayTests(unittest.TestCase):
                         break
                     except OSError:time.sleep(.1)
                 else:self.fail("service failed to start")
+                with urllib.request.urlopen(url+"health",timeout=2) as response:
+                    self.assertEqual(response.status,200)
+                    self.assertEqual(response.headers.get("Access-Control-Allow-Origin"),None)
+                    self.assertEqual(response.headers.get("Cache-Control"),"no-store")
+                    health=json.loads(response.read())
+                    self.assertEqual(health["status"],"OK")
+                    self.assertFalse(health["cloud_auth"])
+                    self.assertFalse(health["local_gateway_exposed"])
+                blocked=urllib.request.Request(url+"health",headers={"Host":"attacker.invalid"})
+                with self.assertRaises(urllib.error.HTTPError) as denied:
+                    urllib.request.urlopen(blocked,timeout=2)
+                self.assertEqual(denied.exception.code,403)
                 def cli(role,*args):
                     return subprocess.run([sys.executable,"-m","cluster",*args],env={**env,"CLUSTER_TOKEN":env["CLUSTER_"+role.upper()+"_TOKEN"],"CLUSTER_ROLE":role},capture_output=True,text=True,timeout=10)
                 work=Path(temp)/"work";work.mkdir();(work/"a.txt").write_text("actual")
