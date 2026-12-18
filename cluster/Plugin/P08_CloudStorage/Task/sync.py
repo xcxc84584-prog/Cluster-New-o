@@ -1,7 +1,8 @@
 """Explicit outbound synchronization: immutable audit events + per-device metadata.
 No credentials, raw paths, session digests, or local-only logs leave SQLite.
 """
-import hashlib,hmac,json,os,sqlite3,time,uuid,secrets,argparse,sys
+import hashlib,hmac,json,os,sqlite3,time,uuid,secrets,argparse,sys,random
+from ....MainCore.lock import StateLock
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from ...P07_UnifiedLog.Task.storage import canonical
@@ -16,6 +17,8 @@ def connection_url():
 
 def initialize(db):
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS cloud_sync_status(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_success REAL,last_failure REAL,consecutive_failures INTEGER NOT NULL DEFAULT 0,next_retry REAL);
+    INSERT OR IGNORE INTO cloud_sync_status(singleton) VALUES(1);
     CREATE TABLE IF NOT EXISTS cloud_device(id TEXT PRIMARY KEY, secret TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS cloud_audit_ack(event_id TEXT PRIMARY KEY, acknowledged_at REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS cloud_device_state(account_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,content_hash TEXT NOT NULL,body TEXT NOT NULL,acked INTEGER NOT NULL DEFAULT 0);
@@ -72,6 +75,16 @@ def sync_once(db,remote,max_batches=10):
             db.executemany("UPDATE cloud_device_state SET acked=1 WHERE account_id=? AND revision=? AND content_hash=?",[(s[0],s[1],s[2]) for s in states])
         total_events+=len(events);total_states+=len(states)
     return {"audit_acked":total_events,"states_acked":total_states,"more":bool(pending_audit(db) or pending_state(db))}
+def sync_status(db,success,interval):
+    with db:
+        if success:
+            db.execute("UPDATE cloud_sync_status SET last_success=?,consecutive_failures=0,next_retry=NULL WHERE singleton=1",(time.time(),))
+            return interval
+        n=db.execute("SELECT consecutive_failures FROM cloud_sync_status WHERE singleton=1").fetchone()[0]+1
+        delay=max(5,min(900,interval*2**min(n-1,8))*random.uniform(.8,1.0))
+        db.execute("UPDATE cloud_sync_status SET last_failure=?,consecutive_failures=?,next_retry=? WHERE singleton=1",(time.time(),n,time.time()+delay))
+        return delay
+
 def main():
     p=argparse.ArgumentParser(description="Explicitly send admin audit and account metadata to configured Neon.")
     p.add_argument("--state",default=str(Path.home()/".cluster-new"));p.add_argument("--watch",action="store_true");p.add_argument("--interval",type=int,default=30)
@@ -82,18 +95,28 @@ def main():
         dsn=connection_url()
         path=Path(a.state).resolve()/"cluster.sqlite3"
         if not path.is_file():raise ValueError("Local service state unavailable")
-        db=sqlite3.connect(path,timeout=10)
+        lock=StateLock(path.parent,"sync.lock");lock.acquire()
         try:
-            while True:
-                try:
-                    with psycopg.connect(dsn,autocommit=True,connect_timeout=10) as conn:
-                        print(json.dumps(sync_once(db,Postgres(conn))),flush=True)
-                except Exception:
-                    print("Cloud sync failed; local data and unacknowledged batches retained.",file=sys.stderr,flush=True)
-                    if not a.watch:return 1
-                if not a.watch:return 0
-                time.sleep(a.interval)
-        finally:db.close()
+            db=sqlite3.connect(path,timeout=10)
+            try:
+                initialize(db)
+                while True:
+                    if a.watch:
+                        retry=db.execute("SELECT next_retry FROM cloud_sync_status WHERE singleton=1").fetchone()[0]
+                        if retry:time.sleep(min(900,max(0,retry-time.time())))
+                    try:
+                        with psycopg.connect(dsn,autocommit=True,connect_timeout=10) as conn:
+                            print(json.dumps(sync_once(db,Postgres(conn))),flush=True)
+                        delay=sync_status(db,True,a.interval)
+                    except Exception:
+                        delay=sync_status(db,False,a.interval)
+                        print("Cloud sync failed; local data and unacknowledged batches retained.",file=sys.stderr,flush=True)
+                        if not a.watch:return 1
+                        continue
+                    if not a.watch:return 0
+                    time.sleep(delay)
+            finally:db.close()
+        finally:lock.close()
     except KeyboardInterrupt:return 0
     except Exception:
         print("Cloud sync unavailable; configure PostgreSQL dependency and TLS connection locally.",file=sys.stderr);return 2

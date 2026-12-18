@@ -5,6 +5,9 @@ STATIC={"schema_version","severity","category","project_id","plugin_id","task_id
 def canonical(obj):
     return json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(",",":"))
 
+def event_digest(event):
+    return hashlib.sha256(canonical(event).encode()).hexdigest()
+
 def insert(db,event):
     template=canonical({k:v for k,v in event.items() if k in STATIC})
     occurrence=canonical({k:v for k,v in event.items() if k not in STATIC})
@@ -12,11 +15,14 @@ def insert(db,event):
     db.execute("INSERT OR IGNORE INTO log_templates VALUES(?,?)",(key,template))
     db.execute("INSERT INTO log_occurrences(id,run,actor,visibility,stamp,template,occurrence) VALUES(?,?,?,?,?,?,?)",
         (event["event_id"],event["chain_run_id"],event["actor_id"],event["visibility_mask"],event["timestamp_utc"],key,occurrence))
+    db.execute("INSERT INTO log_integrity VALUES(?,?)",(event["event_id"],event_digest(event)))
 
 def initialize(db):
     # Transactional DDL and data migration, including old dual-destination copies.
     db.execute("BEGIN IMMEDIATE")
     try:
+        new_integrity=not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_integrity'").fetchone()
+        db.execute("CREATE TABLE IF NOT EXISTS log_integrity(id TEXT PRIMARY KEY,digest TEXT NOT NULL)")
         for sql in (
             "CREATE TABLE IF NOT EXISTS log_templates(hash TEXT PRIMARY KEY,body TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS log_occurrences(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,run TEXT NOT NULL,actor TEXT NOT NULL,visibility INTEGER NOT NULL,stamp TEXT NOT NULL,template TEXT NOT NULL REFERENCES log_templates(hash),occurrence TEXT NOT NULL)",
@@ -24,6 +30,8 @@ def initialize(db):
             "CREATE INDEX IF NOT EXISTS log_run_seq ON log_occurrences(run,seq)",
             "CREATE INDEX IF NOT EXISTS log_stamp ON log_occurrences(stamp)",
             "CREATE INDEX IF NOT EXISTS log_visibility_seq ON log_occurrences(visibility,seq DESC)",
+            "CREATE INDEX IF NOT EXISTS log_admin_seq ON log_occurrences(seq DESC) WHERE visibility & 2 != 0",
+            "CREATE INDEX IF NOT EXISTS log_local_actor_seq ON log_occurrences(actor,seq DESC) WHERE visibility & 1 != 0",
         ):db.execute(sql)
         types=dict(db.execute("SELECT name,type FROM sqlite_master WHERE name IN ('local_events','admin_events')"))
         if types.get("local_events")=="table" or types.get("admin_events")=="table":
@@ -39,6 +47,10 @@ def initialize(db):
         db.execute("CREATE VIEW IF NOT EXISTS log_events AS SELECT o.seq,o.id,o.run,o.actor,o.visibility,o.stamp,substr(t.body,1,length(t.body)-1)||','||substr(o.occurrence,2) AS body FROM log_occurrences o JOIN log_templates t ON o.template=t.hash")
         for name,mask in (("local_events",1),("admin_events",2)):
             db.execute(f"CREATE VIEW IF NOT EXISTS {name} AS SELECT id,run,body FROM log_events WHERE visibility & {mask} != 0")
+        if new_integrity:
+            # Migration establishes a baseline for old events, not proof of historical authenticity.
+            for ident,body in db.execute("SELECT id,body FROM log_events"):
+                db.execute("INSERT OR IGNORE INTO log_integrity VALUES(?,?)",(ident,event_digest(json.loads(body))))
         db.commit()
     except BaseException:
         db.rollback();raise
@@ -51,7 +63,7 @@ def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None,t
     if through is not None and (type(through) is not int or through<0):fail("INVALID_ARGUMENT","Invalid log snapshot.")
     if run is not None and (not isinstance(run,str) or len(run)>128):fail("INVALID_ARGUMENT","Invalid chain ID.")
     if filters is not None and (not isinstance(filters,list) or len(filters)>12):fail("INVALID_ARGUMENT","At most twelve log filters.")
-    where=["visibility & ? != 0"]; args=[2 if admin else 1]
+    where=["visibility & 2 != 0" if admin else "visibility & 1 != 0"]; args=[]
     if actor:where.append("actor=?");args.append(actor)
     elif not admin:where.append("actor IN ('owner','agent')")
     if run:where.append("run=?");args.append(run)
@@ -90,3 +102,25 @@ def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None,t
         for e in events:
             if e.get("parent_span_id") not in visible:e["parent_span_id"]=None
     return {"events":events,"next_cursor":rows[limit-1][0] if len(rows)>limit else None,"through":through,"summary":summary}
+
+def verify_page(db,after=0,limit=100,through=None):
+    """Administrator-only, bounded consistency inspection; not a signed ledger."""
+    from ....contracts import fail
+    if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=500 or (through is not None and (type(through) is not int or through<0)):
+        fail("INVALID_ARGUMENT","Invalid integrity cursor or limit.")
+    if through is None:
+        through=db.execute("SELECT coalesce(max(seq),0) FROM log_occurrences WHERE visibility & 2 != 0").fetchone()[0]
+    rows=db.execute("SELECT o.seq,o.id,o.run,o.actor,o.visibility,o.stamp,o.template,t.body,o.occurrence,i.digest FROM log_occurrences o LEFT JOIN log_templates t ON t.hash=o.template LEFT JOIN log_integrity i ON i.id=o.id WHERE o.visibility & 2 != 0 AND o.seq>? AND o.seq<=? ORDER BY o.seq LIMIT ?",(after,through,limit+1)).fetchall()
+    issues=[]
+    for seq,ident,run,actor,visibility,stamp,key,template,occurrence,stored in rows[:limit]:
+        try:
+            e={**json.loads(template),**json.loads(occurrence)}
+            if hashlib.sha256(template.encode()).hexdigest()!=key or event_digest(e)!=stored or (e["event_id"],e["chain_run_id"],e["actor_id"],e["visibility_mask"],e["timestamp_utc"])!=(ident,run,actor,visibility,stamp):
+                raise ValueError()
+            parent=e.get("parent_span_id")
+            if parent:
+                prior=db.execute("SELECT seq,run FROM log_occurrences WHERE id=?",(parent,)).fetchone()
+                if not prior or prior[0]>=seq or prior[1]!=run:raise ValueError()
+        except (TypeError,ValueError,KeyError):
+            issues.append({"event_id":ident,"code":"LOG_INTEGRITY_MISMATCH"})
+    return {"checked":min(len(rows),limit),"issues":issues,"valid":not issues,"through":through,"next_cursor":rows[limit-1][0] if len(rows)>limit else None,"scope":"admin","assurance":"local_consistency_not_signed"}

@@ -19,11 +19,38 @@ class Core:
         CREATE TABLE IF NOT EXISTS meta(version INTEGER);
         INSERT INTO meta SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM meta);
         CREATE TABLE IF NOT EXISTS operations(actor TEXT,id TEXT,hash TEXT,status TEXT,result TEXT,PRIMARY KEY(actor,id));
+        CREATE TABLE IF NOT EXISTS mutation_journal(actor TEXT,id TEXT,target TEXT,kind TEXT,expected_hash TEXT,dev INTEGER,ino INTEGER,artifact TEXT,result TEXT,PRIMARY KEY(actor,id));
         CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,actor TEXT,op TEXT,hash TEXT,version INTEGER,status TEXT,expires REAL);
         """)
         initialize_logs(self.db)
         workspaces.initialize(self.db)
-        with self.db: self.db.execute("UPDATE operations SET status='UNKNOWN' WHERE status='COMMITTING'")
+        self.recover_mutations()
+    def recover_mutations(self):
+        # Never repeat a filesystem write after a crash. Recover only a uniquely
+        # identifiable published inode with the exact expected bytes.
+        rows=self.db.execute("SELECT o.actor,o.id,j.target,j.kind,j.expected_hash,j.dev,j.ino,j.artifact,j.result FROM operations o LEFT JOIN mutation_journal j ON j.actor=o.actor AND j.id=o.id WHERE o.status='COMMITTING'").fetchall()
+        for actor,op,target,kind,expected,dev,ino,artifact,result in rows:
+            proven=False
+            if target and ino:
+                try:
+                    _,_,p=resolve(self.db,target,missing=True)
+                    candidate=p.parent/artifact if kind=="delete" else p
+                    if kind=="delete" and p.exists():raise ValueError()
+                    st=checked_stat(candidate)
+                    proven=(st.st_dev,st.st_ino)==(dev,ino) and digest(read_checked(candidate,LIMIT))==expected
+                except (ClusterError,OSError,ValueError):pass
+            with self.db:
+                self.db.execute("UPDATE operations SET status=?,result=? WHERE actor=? AND id=?",("DONE" if proven else "UNKNOWN",result if proven else "null",actor,op))
+            # Resolve scoped actor for correct per-account projections, including expired credentials.
+            account=None
+            if actor.startswith("agent:") and self.db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_tokens'").fetchone():
+                account=self.db.execute("SELECT account_id FROM agent_tokens WHERE id=?",(actor,)).fetchone()
+            c=Chain(self.db,account[0] if account else actor,op,"RECOVERY")
+            c.event("FILE_RECOVERY","Prior mutation verified" if proven else "Prior mutation outcome requires reconciliation",status="OK" if proven else "ERROR",visibility=3,error=None if proven else "COMMIT_UNCERTAIN",kind="CHAIN_START")
+            c.end("OK" if proven else "ERROR",3,None if proven else "COMMIT_UNCERTAIN")
+    def record_mutation(self,actor,op,target,kind,expected,st,artifact,out):
+        with self.db:
+            self.db.execute("INSERT INTO mutation_journal VALUES(?,?,?,?,?,?,?,?,?)",(actor,op,target,kind,expected,st.st_dev,st.st_ino,artifact,canonical(out)))
     def version(self): return self.db.execute("SELECT version FROM meta").fetchone()[0]
     def bump(self): self.db.execute("UPDATE meta SET version=version+1")
     def permission(self,alias,key):
@@ -43,7 +70,7 @@ class Core:
                 fail("RESOURCE_NOT_FOUND","Account mount unavailable.")
     def auth(self,c,alias,key,right,actor,op,reqhash,scope=None,create_key=None):
         mask,source=self.scoped_permission(scope,alias,key); d=decision(mask,right)
-        if create_key is not None and scope:
+        if create_key is not None:
             target_decision=decision(self.scoped_permission(scope,alias,create_key)[0],right)
             if target_decision=="DENY" or d=="DENY":d="DENY"
             elif target_decision=="REQUEST" or d=="REQUEST":d="REQUEST"
@@ -73,9 +100,10 @@ class Core:
         opts=req.get("options",{})
         if not isinstance(opts,dict): fail("INVALID_ARGUMENT","Options must be an object")
         h=digest(canonical([r,f,target,opts]).encode())
-        audit=2 if actor=="admin" else 3 if r in ("delete","exec") or f in ("permission","mount","approval") and r=="write" else 1
+        audit=2 if actor=="admin" else 3 if r in ("write","delete","exec") else 1
         chain=Chain(self.db,scope or actor,op,{"read":"EC-03","write":"EC-04","delete":"EC-07","search":"EC-13"}.get(r,"EC-01"))
         chain.session=actor if scope else None
+        chain.visibility_floor=audit
         chain.event("CLI_T001","Command received",visibility=audit,kind="CHAIN_START")
         try:
             if r not in REGISTRY: fail("CLI_ROOT_UNKNOWN","Unknown ROOT",allowed=list(REGISTRY))
@@ -90,6 +118,8 @@ class Core:
             if set(opts)-allowed_options: fail("CLI_OPTION_UNKNOWN","Unsupported option",allowed=sorted(allowed_options))
             chain.event("CLI_T002","Command validated",visibility=audit)
             if scope:
+                if not self.db.execute("SELECT 1 FROM agent_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.id=? AND t.account_id=? AND t.revoked=0 AND t.expires>? AND a.expired=0",(actor,scope,time.time())).fetchone():
+                    fail("AUTH_REQUIRED","Scoped agent credential expired or revoked.")
                 if actor in ("owner","admin","agent"):fail("ACCESS_DENIED","Scoped identity required.")
                 if (r,f) not in {("read","mount"),("read","task"),("read","permission"),("read","file"),("read","folder"),("write","file"),("delete","file"),("search","file"),("search","content"),("help","command"),("help","error"),("help","schema")}:
                     fail("ACCESS_DENIED","Agent command not permitted in scoped session.")
@@ -203,7 +233,7 @@ class Core:
                     if actor!="owner" and decision(self.scoped_permission(scope,aa,kk)[0],"R")!="AUTO": continue
                     if r=="search" and f=="file" and str(o.get("query","")).lower() not in item.name.lower(): continue
                     if r=="search" and f=="content":
-                        if not pp.is_file() or pp.stat().st_size>LIMIT or str(o.get("query","")).casefold() not in pp.read_text(errors="replace").casefold(): continue
+                        if not pp.is_file() or str(o.get("query","")).casefold() not in read_checked(pp,LIMIT).decode(errors="replace").casefold(): continue
                     entries.append({"path":virtual,"kind":"folder" if pp.is_dir() else "file"})
                     if len(entries)>=500: break
                 except (ClusterError,OSError): continue
@@ -216,14 +246,7 @@ class Core:
         if not create and not p.is_file(): fail("RESOURCE_NOT_FOUND","File unavailable")
         raw=b""
         if not create:
-            # Trusted local MVP: reject links and double-check identity after opening.
-            before=checked_stat(p)
-            fd=os.open(p,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_BINARY",0))
-            with os.fdopen(fd,"rb") as stream:
-                after=os.fstat(stream.fileno())
-                if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino) or after.st_nlink!=1: fail("PATH_OUT_OF_SCOPE","File identity changed")
-                raw=stream.read(LIMIT+1)
-            if len(raw)>LIMIT: fail("RESOURCE_TOO_LARGE","File exceeds 8 MiB milestone limit")
+            raw=read_checked(p,LIMIT)
         ver=digest(raw)
         if r=="read":
             c.event("FILE_T001","Read verified"); return {"content_base64":base64.b64encode(raw).decode(),"version":ver,"bytes":len(raw)}
@@ -235,20 +258,30 @@ class Core:
         elif o.get("confirm") is not True: fail("INVALID_ARGUMENT","Deletion requires explicit confirmation")
         self.intent(c,actor,op,h,audit)
         if r=="write":
-            if create:
-                with p.open("xb") as stream: stream.write(new); stream.flush(); os.fsync(stream.fileno())
-            else:
-                fd,tmp=tempfile.mkstemp(prefix=".cluster-",dir=p.parent)
-                try:
-                    with os.fdopen(fd,"wb") as stream: stream.write(new); stream.flush(); os.fsync(stream.fileno())
-                    if digest(p.read_bytes())!=ver: fail("VERSION_CONFLICT","File changed during staging")
-                    os.replace(tmp,p)
-                finally:
-                    if os.path.exists(tmp): os.unlink(tmp)
             out={"version":digest(new),"bytes":len(new)}
+            fd,tmp=tempfile.mkstemp(prefix=".cluster-",dir=p.parent)
+            try:
+                with os.fdopen(fd,"wb") as stream:
+                    stream.write(new); stream.flush(); os.fsync(stream.fileno())
+                self.record_mutation(actor,op,t,"create" if create else "replace",out["version"],checked_stat(Path(tmp)),Path(tmp).name,out)
+                # Re-resolve immediately before committing; do not publish partially written files.
+                _,_,checked=resolve(self.db,t,missing=create)
+                if checked!=p:fail("PATH_OUT_OF_SCOPE","Resource location changed")
+                if create:
+                    # Hard-link publication provides atomic no-clobber semantics on supported local filesystems.
+                    os.link(tmp,p)
+                else:
+                    if digest(read_checked(p,LIMIT))!=ver:fail("VERSION_CONFLICT","File changed during staging")
+                    os.replace(tmp,p)
+            finally:
+                if os.path.exists(tmp): os.unlink(tmp)
+            sync_directory(p.parent)
         else:
-            # Quarantine on same filesystem; never recursively remove folders.
+            _,_,checked=resolve(self.db,t)
+            if checked!=p or digest(read_checked(p,LIMIT))!=ver:fail("VERSION_CONFLICT","File changed before deletion")
             quarantine=p.parent/(".cluster-deleted-"+uuid.uuid4().hex)
-            os.replace(p,quarantine); out={"deleted":True,"quarantine_id":quarantine.name}
+            out={"deleted":True,"quarantine_id":quarantine.name}
+            self.record_mutation(actor,op,t,"delete",ver,checked_stat(p),quarantine.name,out)
+            os.replace(p,quarantine);sync_directory(p.parent)
         c.event("FILE_T003","Mutation completed",visibility=audit)
         return self.done(actor,op,out)

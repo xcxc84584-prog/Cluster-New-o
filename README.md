@@ -1,4 +1,4 @@
-# Cluster New-o — v0.1.3 development milestone
+# Cluster New-o — v0.1.4 development milestone
 
 A local-first implementation of the supplied Cluster Architecture PRD and LOG V1.27 prototype. This is **trusted-local development only**; do not expose it to an untrusted agent or the public network. Windows OS-level isolation and hostile concurrent filesystem mutation protection are not yet verified. Arbitrary execution is disabled.
 
@@ -58,13 +58,13 @@ cluster write permission work:/ --mask 12 --expected-version 2
 cluster read permission work:/test.txt
 ```
 
-Mask 12 = RA + WA. Read returns base64 bytes and a SHA-256 content version. Overwrite/delete require this exact version. Create requires --create and parent W. Write input via stdin. Delete quarantines a single file beside the original using a reserved prefix; restoration and protected quarantine storage are pending. Q operations return approval ID; Owner can approve through the UI or `cluster write approval ID --approve true`. Retry with identical payload and operation ID. The approval expires after ten minutes; service supports one Agent role, not multi-tenant agent identities.
+Mask 12 = RA + WA. Read returns base64 bytes and a SHA-256 content version. Overwrite/delete require this exact version. Create requires --create and both parent and target effective W. Write input via stdin. Delete quarantines a single file beside the original using a reserved prefix; restoration and protected quarantine storage are pending. Q operations return approval ID; Owner can approve through the UI or `cluster write approval ID --approve true`. Retry with identical payload and operation ID. The approval expires after ten minutes; legacy role supports one Agent identity; workspace accounts issue separate scoped 24-hour credentials.
 
 ## Logs
 
 SQLite WAL with one lossless event occurrence per event ID and a content-addressed dictionary of stable event template fields. Both local and admin views reconstruct the same canonical envelope, with visibility enforced before retrieval. The old projection tables migrate transactionally at startup; existing events are preserved, and conflicting duplicate event IDs abort migration. Existing SQLite free pages may remain allocated (an offline backup and VACUUM can reclaim them).
 
-Log UI loads 25 events at a time, with cursor pagination and server filtering. Chain details load only when expanded (up to 1000 events in the UI); statistics and JSONL export use a consistent full-history filter snapshot, fetching export data in batches. The compatibility CLI retains the last-5000 window. Admin uses the separate Admin token and endpoint. Admin audit UI is at /admin and only the separate Admin token authorizes it. Remote synchronization is explicitly opt-in.
+Log UI loads 25 events at a time, with cursor pagination and server filtering. Chain details load only when expanded (up to 1000 events in the UI); statistics and JSONL export use a consistent full-history filter snapshot, fetching export data in batches. The compatibility CLI retains the last-5000 window. Admin uses the separate Admin token and endpoint. No administrator UI is served; the separate Admin token authorizes the reserved API described in docs/admin-log-api.md. Remote synchronization is explicitly opt-in.
 
 ## Neon bootstrap
 
@@ -84,7 +84,7 @@ Do not store the URL or password in Git, HTML, logs, or chat. Do not automatical
 python -m cluster.Plugin.P08_CloudStorage.Task.sync --watch --interval 30
 ```
 
-Batches contain up to 100 admin events and 100 changed device snapshots. Cloud commits and receipts precede local ACK; a disconnect before ACK resends the same immutable IDs and revision, without duplicate writes. Run one worker per state directory. Existing device credentials and database URL never appear in logs. This is outbound metadata/audit backup, not a bidirectional cross-device login service.
+Batches contain up to 100 admin events and 100 changed device snapshots. Cloud commits and receipts precede local ACK; a disconnect before ACK resends the same immutable IDs and revision, without duplicate writes. A separate OS lock prevents competing sync workers; watch mode persists exponential retry backoff (up to 15 minutes) and last success/failure timestamps. Run one gateway and one worker per state directory. Existing device credentials and database URL never appear in logs. This is outbound metadata/audit backup, not a bidirectional cross-device login service.
 
 ## Verification
 
@@ -96,6 +96,11 @@ CI definition covers Windows and Ubuntu. Tests cover 256 permission masks, actua
 
 ## Deliberate limitations
 
-Python standard library for this milestone (C++20 production engine not implemented). Single service process, local role-token authentication and serialized operations; no separate OS security principal, arbitrary process execution, native handle-relative Windows traversal protection, raw-shell bypass prevention, or remote audit synchronization. Do not treat token roles as isolation from programs running under the same OS user. Trusted workspaces must not be concurrently modified by untrusted processes. Search restricted to one directory, 500 entries; file input limited to 8 MiB. Folder creation/deletion, file-root mounts, session/approval lists, durable full recovery and restoration, event chain DAG, log retention/compression, production package, idle expiration scheduling, login rate limiting, cross-device authentication/restoration, live configured cloud worker integration, crash-atomic authentication audit and full UI regression remain open. The prototype charts use actual loaded records, not synthetic sample data.
+Python standard library for this milestone (C++20 production engine not implemented). Single service process, local role-token authentication and serialized operations; no separate OS security principal, arbitrary process execution, native handle-relative Windows traversal protection, raw-shell bypass prevention, or live cloud synchronization verification. Do not treat token roles as isolation from programs running under the same OS user. Trusted workspaces must not be concurrently modified by untrusted processes. Search restricted to one directory, 500 entries; file input limited to 8 MiB. Folder creation/deletion, file-root mounts, session/approval lists, durable full recovery and restoration, event chain DAG, log retention/compression, production package, idle expiration scheduling, distributed login rate limiting, cross-device authentication/restoration, live configured cloud worker integration, crash-atomic authentication audit and full UI regression remain open. The prototype charts use actual loaded records, not synthetic sample data.
 
 PRD-01/03/06/08/09/11/12/13/16/17/18 have initial implementation portions; none are declared fully accepted against the complete PRD. See docs/architecture-v1.0.md for the supplied target contract.
+
+### v0.1.4 hardening
+Gateway OS lock prevents a second service using the same state. Scoped credentials are revalidated before command replay; expired visitor approvals are revoked. Login failure throttling persists across restart (8 failures per normalized account or 60 global per five-minute window). Paths reject ambiguous Windows names and tilde aliases conservatively. Creation stages bytes then publishes with atomic no-clobber hardlink on supported filesystems. Writes/deletes recheck identity/content; POSIX directory updates are fsynced. Journal reconciliation marks interrupted commits DONE only when matching published inode and content can be established; otherwise UNKNOWN without replay. Crash between publication and staging-link cleanup can remain UNKNOWN. External concurrent mutation, mount replacement races, native Windows handle security, and power-loss guarantees on Windows remain unverified. Arbitrary execution remains disabled.
+ 
+All write/delete/exec command chains now use dual visibility; admin queries themselves produce admin-only audit records. Content digests and a bounded integrity API detect local consistency mismatches; migration baselines existing records. These hashes are not signatures and cannot prove resistance to privileged DB edits or wholesale deletions. The optional read-only Neon adapter uses a separate server-side credential and the existing reader role. Live TLS connectivity has not been tested with configured credentials.

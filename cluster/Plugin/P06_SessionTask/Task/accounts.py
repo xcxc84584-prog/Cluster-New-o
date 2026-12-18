@@ -1,5 +1,5 @@
 """Persistent per-account identities; visitor identity is never a credential."""
-import re, secrets, time, uuid
+import re, secrets, time, uuid, hashlib
 from ....contracts import fail
 from ....audit import Chain
 from ...P03_Mount.Task import workspaces
@@ -13,8 +13,11 @@ class Accounts:
         self.db=db; self.clock=clock
         db.executescript("""
         CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE,kind TEXT,salt TEXT,digest TEXT,guest_hash TEXT UNIQUE,last_login REAL,expired INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS login_throttle(identity TEXT PRIMARY KEY,window_start REAL NOT NULL,failures INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS account_sessions(hash TEXT PRIMARY KEY,account_id TEXT,expires REAL);
         CREATE INDEX IF NOT EXISTS account_sessions_account ON account_sessions(account_id);
+        CREATE INDEX IF NOT EXISTS account_sessions_expiry ON account_sessions(expires);
+        CREATE INDEX IF NOT EXISTS visitor_expiry ON accounts(last_login) WHERE kind='visitor' AND expired=0;
         """)
         workspaces.initialize(db)
         agents.initialize(db)
@@ -30,8 +33,11 @@ class Accounts:
                 self.db.execute("DELETE FROM account_sessions WHERE account_id=?",(aid,))
                 workspaces.release(self.db,aid)
                 self.db.execute("UPDATE agent_tokens SET revoked=1 WHERE account_id=?",(aid,))
+                self.db.execute("UPDATE approvals SET status='DENIED' WHERE actor IN (SELECT id FROM agent_tokens WHERE account_id=?) AND status IN ('PENDING','APPROVED')",(aid,))
             c.end(visibility=3)
-        with self.db: self.db.execute("DELETE FROM account_sessions WHERE expires<=?",(now,))
+        with self.db:
+            self.db.execute("DELETE FROM account_sessions WHERE expires<=?",(now,))
+            self.db.execute("DELETE FROM login_throttle WHERE window_start<=?",(now-300,))
     def info(self,aid):
         row=self.db.execute("SELECT id,name,kind,last_login FROM accounts WHERE id=? AND expired=0",(aid,)).fetchone()
         return dict(zip(("id","name","kind","last_login"),row)) if row else None
@@ -64,9 +70,18 @@ class Accounts:
                 aid="account:"+uuid.uuid4().hex; salt=secrets.token_hex(16)
                 with self.db:self.db.execute("INSERT INTO accounts VALUES(?,?,?,?,?,?,?,0)",(aid,name,"user",salt,password_hash(password,salt),None,now))
             else:
+                key=hashlib.sha256(name.lower().encode()).hexdigest()
+                for identity,maximum in ((key,8),("global",60)):
+                    throttle=self.db.execute("SELECT failures FROM login_throttle WHERE identity=?",(identity,)).fetchone()
+                    if throttle and throttle[0]>=maximum:fail("LOGIN_RATE_LIMIT","Too many failed sign-in attempts. Try again later.",retry_after_seconds=300)
                 row=self.db.execute("SELECT id,salt,digest FROM accounts WHERE name=? AND kind='user' AND expired=0",(name,)).fetchone()
                 valid=verify(password,row[1] if row else "0"*32,row[2] if row else "0"*128)
-                if not row or not valid:fail("LOGIN_FAILED","Account or password is incorrect.")
+                if not row or not valid:
+                    with self.db:
+                        for identity in (key,"global"):
+                            self.db.execute("INSERT INTO login_throttle VALUES(?,?,1) ON CONFLICT(identity) DO UPDATE SET failures=failures+1",(identity,now))
+                    fail("LOGIN_FAILED","Account or password is incorrect.")
+                with self.db:self.db.execute("DELETE FROM login_throttle WHERE identity=?",(key,))
                 aid=row[0]
         elif action=="guest":
             existing=self.guest_info(guest_cookie)

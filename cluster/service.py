@@ -7,7 +7,10 @@ from .contracts import ClusterError
 from .Plugin.P06_SessionTask.Task.accounts import Accounts
 from .Plugin.P06_SessionTask.Task import agents
 from .Linker.L01_UI.accounts import handle, cookie
-from .Plugin.P07_UnifiedLog.Task.storage import query
+from .Plugin.P07_UnifiedLog.Task.storage import query, verify_page
+from .MainCore.lock import StateLock
+from .Linker.L05_Log.cloud import remote_page
+from .audit import Chain
 UI=Path(__file__).resolve().parent.parent/"ui"
 class Server(HTTPServer):
     def __init__(self,port,core,tokens):
@@ -26,16 +29,18 @@ class Handler(BaseHTTPRequestHandler):
         port=self.server.server_port
         return self.headers.get("Host") in (f"127.0.0.1:{port}",f"localhost:{port}")
     def actor(self):
-        token=self.headers.get("Authorization","").removeprefix("Bearer ")
+        auth=self.headers.get("Authorization","")
+        if not auth.startswith("Bearer "):return None
+        token=auth[7:]
         for role,secret in self.server.tokens.items():
             if hmac.compare_digest(token,secret): return role
         return None
     def do_GET(self):
         if not self.valid_host(): self.send(403,{"error":"ACCESS_DENIED"}); return
-        if self.path in ("/","/index.html","/owner","/workspace","/admin","/logo-reference.html"):
+        if self.path in ("/","/index.html","/owner","/workspace","/logo-reference.html"):
             if self.path=="/workspace" and not self.server.accounts.session(cookie(self,"cluster_session")):
                 self.send_response(303); self.send_header("Location","/"); self.end_headers(); return
-            path=UI/("login.html" if self.path in ("/","/index.html") else "index.html" if self.path in ("/owner","/workspace","/admin") else "logo-reference.html")
+            path=UI/("login.html" if self.path in ("/","/index.html") else "index.html" if self.path in ("/owner","/workspace") else "logo-reference.html")
             self.send(200,path.read_bytes(),"text/html; charset=utf-8"); return
         self.send(404,{"error":"NOT_FOUND"})
     def do_POST(self):
@@ -52,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.loads(self.rfile.read(count))
                 if not isinstance(data,dict): raise ValueError()
                 result,cookies=handle(self,self.path.rsplit("/",1)[-1],data)
-                self.send(200 if result["status"]=="OK" else 400,result,cookies=cookies)
+                self.send(200 if result["status"]=="OK" else 429 if result.get("error",{}).get("code")=="LOGIN_RATE_LIMIT" else 400,result,cookies=cookies)
             except ClusterError as e:self.send(401 if e.code=="AUTH_REQUIRED" else 400,{"status":"ERROR","error":e.as_dict()})
             except (ValueError,TypeError,UnicodeError):self.send(400,{"status":"ERROR","error":{"code":"INVALID_ARGUMENT"}})
             except Exception:self.send(503,{"status":"ERROR","error":{"code":"AUDIT_UNAVAILABLE"}})
@@ -61,10 +66,11 @@ class Handler(BaseHTTPRequestHandler):
         scope=None
         if not role and self.path=="/api/v1/commands":
             self.server.accounts.expire()
-            found=agents.authenticate(self.server.core.db,self.headers.get("Authorization","").removeprefix("Bearer "))
+            auth=self.headers.get("Authorization","")
+            found=agents.authenticate(self.server.core.db,auth[7:]) if auth.startswith("Bearer ") else None
             if found:role,scope=found
         if not role: self.send(401,{"status":"ERROR","error":{"code":"AUTH_REQUIRED"}}); return
-        if self.path in ("/api/v1/log-page","/admin/v1/log-page"):
+        if self.path in ("/api/v1/log-page","/admin/v1/log-page","/admin/v1/log-integrity","/admin/v1/cloud-log-page"):
             if role != ("admin" if self.path.startswith("/admin/") else "owner"):
                 self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}});return
             try:
@@ -72,9 +78,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<n<=8192:raise ValueError()
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict):raise ValueError()
-                result=query(self.server.core.db,admin=role=="admin",before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"),through=data.get("through"),stats=data.get("stats",False))
+                if self.path=="/admin/v1/cloud-log-page":
+                    result=remote_page(data)
+                elif self.path=="/admin/v1/log-integrity":
+                    result=verify_page(self.server.core.db,after=data.get("after",0),limit=data.get("limit",100),through=data.get("through"))
+                else:
+                    result=query(self.server.core.db,admin=role=="admin",before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"),through=data.get("through"),stats=data.get("stats",False))
+                if role=="admin":
+                    c=Chain(self.server.core.db,"admin",secrets.token_hex(16),"AUDIT_QUERY")
+                    c.event("LOG_QUERY","Administrator queried audit interface",visibility=2,kind="CHAIN_START")
+                    c.end(visibility=2)
                 self.send(200,{"status":"OK","output":result})
-            except ClusterError as e:self.send(400,{"status":"ERROR","error":e.as_dict()})
+            except ClusterError as e:self.send(503 if e.code=="CLOUD_UNAVAILABLE" else 400,{"status":"ERROR","error":e.as_dict()})
             except (ValueError,TypeError):self.send(400,{"status":"ERROR","error":{"code":"INVALID_ARGUMENT"}})
             return
         if self.path not in ("/api/v1/commands","/admin/v1/audit"):
@@ -96,12 +111,16 @@ def main():
     args=p.parse_args()
     tokens={r:os.environ.get("CLUSTER_"+r.upper()+"_TOKEN") or secrets.token_urlsafe(32) for r in ("owner","agent","admin")}
     if len(set(tokens.values()))!=3 or any(len(v)<24 for v in tokens.values()): p.error("Role tokens must be unique and at least 24 characters")
-    s=Server(args.port,Core(args.state),tokens)
+    lock=StateLock(Path(args.state))
+    try:lock.acquire()
+    except OSError:p.error("State directory already in use by another service")
+    try:s=Server(args.port,Core(args.state),tokens)
+    except BaseException:lock.close();raise
     # Display locally only; do not send this output to AI agents or logs.
     print("Trusted-local development mode; no OS isolation. UI: http://127.0.0.1:"+str(args.port),flush=True)
     for role,token in tokens.items():
         if not os.environ.get("CLUSTER_"+role.upper()+"_TOKEN"): print(role+" token: "+token,flush=True)
     try: s.serve_forever()
     except KeyboardInterrupt: pass
-    finally: s.server_close()
+    finally: s.server_close(); s.core.db.close(); lock.close()
 if __name__=="__main__": main()

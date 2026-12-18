@@ -75,8 +75,13 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(req("/api/v1/auth/agent-revoke",{"id":issued["id"]},b)[0],400)
                 self.assertEqual(req("/api/v1/auth/agent-revoke",{"id":issued["id"]},a)[0],200)
                 self.assertEqual(req("/api/v1/commands",cmd,token=scoped)[0],401)
-                self.assertEqual(req("/admin")[0],200)
+                self.assertEqual(req("/admin")[0],404)
                 self.assertEqual(req("/admin/v1/log-page",{"stats":True},token="a"*32)[0],200)
+                for token in ("o"*32,"g"*32):
+                    self.assertEqual(req("/admin/v1/log-page",{},token=token)[0],403)
+                    self.assertEqual(req("/admin/v1/log-integrity",{},token=token)[0],403)
+                self.assertEqual(req("/admin/v1/log-integrity",{},jar=a)[0],401)
+                self.assertTrue(req("/admin/v1/log-integrity",{},token="a"*32)[1]["output"]["valid"])
                 self.assertEqual(req("/api/v1/auth/logout",{},a)[0],200)
                 self.assertEqual(req("/api/v1/auth/logs",{},a)[0],401)
             finally:

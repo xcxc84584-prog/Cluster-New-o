@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "cluster-new-o"
-version = "0.1.3"
+version = "0.1.4"
 description = "Trusted-local Cluster development milestone"
 requires-python = ">=3.10"
 [project.optional-dependencies]

@@ -1,5 +1,5 @@
 """Versioned command and permission contracts (single registry)."""
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 REGISTRY = {
     "read": ("file","folder","permission","mount","log","chain","task"),
     "write": ("file","folder","permission","mount","approval","config"),
@@ -14,6 +14,7 @@ GUIDES = {
     "PASSWORD_INVALID": (2,"Choose a password of 8–128 characters."),
     "PASSWORD_MISMATCH": (2,"Enter the same password twice."),
     "ACCOUNT_EXISTS": (2,"Sign in or choose a different account."),
+    "LOGIN_RATE_LIMIT": (3,"Wait five minutes before signing in again."),
     "LOGIN_FAILED": (3,"Check the account and password, then try again."),
     "CLI_ROOT_UNKNOWN": (2,"Use cluster help command ALL."),
     "CLI_FATHER_UNKNOWN": (2,"Use cluster help command ROOT."),
@@ -33,6 +34,7 @@ GUIDES = {
     "VERSION_CONFLICT": (4,"Read the current file version and review changes."),
     "OPERATION_CONFLICT": (4,"Use a fresh operation ID for a different payload."),
     "COMMIT_UNCERTAIN": (6,"Inspect the task and file; never blindly repeat the mutation."),
+    "CLOUD_UNAVAILABLE": (5,"Check the configured cloud reader locally; do not expose credentials."),
     "AUDIT_UNAVAILABLE": (5,"Stop operations and repair durable logging."),
     "SANDBOX_UNAVAILABLE": (3,"Execution is disabled until OS isolation is verified."),
     "NOT_IMPLEMENTED": (5,"This capability is not included in this milestone."),

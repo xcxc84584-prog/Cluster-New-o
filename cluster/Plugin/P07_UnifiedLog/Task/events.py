@@ -14,10 +14,11 @@ class Chain:
     def __init__(self,db,actor,op,chain_id="EC-01",resource=None):
         self.db=db; self.actor=actor; self.op=op; self.run=uuid.uuid4().hex
         self.chain_id=chain_id; self.seq=0; self.prev=None; self.resource=resource; self.session=None
-        self.started=time.monotonic_ns()
+        self.started=time.monotonic_ns();self.visibility_floor=0
     def event(self,task,message,status="OK",visibility=1,error=None,kind="TASK_END",duration=None):
         # Only server-controlled messages and codes; never log raw payload or path.
         frame=inspect.currentframe().f_back
+        visibility=2 if self.visibility_floor==2 else visibility|self.visibility_floor
         self.seq+=1; eid=uuid.uuid4().hex
         e={"schema_version":1,"event_id":eid,"timestamp_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
            "monotonic_ns":time.monotonic_ns(),"severity":"ERROR" if error else "INFO","category":"EC",
