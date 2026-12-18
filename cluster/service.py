@@ -22,6 +22,8 @@ class Handler(BaseHTTPRequestHandler):
         if kind=="application/json": data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status); self.send_header("Content-Type",kind); self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY"); self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; connect-src 'self'")
         for value in cookies: self.send_header("Set-Cookie",value)
         self.end_headers(); self.wfile.write(data)
@@ -37,6 +39,12 @@ class Handler(BaseHTTPRequestHandler):
         return None
     def do_GET(self):
         if not self.valid_host(): self.send(403,{"error":"ACCESS_DENIED"}); return
+        if self.path=="/health":
+            self.send(200,{"status":"OK","service":"cluster-new-o-local-gateway","mode":"trusted-local","cloud_auth":False,"local_gateway_exposed":False}); return
+        if self.path=="/assets/portal.js":
+            self.send(200,(UI.parent/"web"/"portal.js").read_bytes(),"text/javascript; charset=utf-8"); return
+        if self.path=="/assets/owner-files.js":
+            self.send(200,(UI/"owner-files.js").read_bytes(),"text/javascript; charset=utf-8"); return
         if self.path in ("/","/index.html","/owner","/workspace","/logo-reference.html"):
             if self.path=="/workspace" and not self.server.accounts.session(cookie(self,"cluster_session")):
                 self.send_response(303); self.send_header("Location","/"); self.end_headers(); return

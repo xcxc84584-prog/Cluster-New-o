@@ -118,7 +118,7 @@ class Core:
             if set(opts)-allowed_options: fail("CLI_OPTION_UNKNOWN","Unsupported option",allowed=sorted(allowed_options))
             chain.event("CLI_T002","Command validated",visibility=audit)
             if scope:
-                if not self.db.execute("SELECT 1 FROM agent_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.id=? AND t.account_id=? AND t.revoked=0 AND t.expires>? AND a.expired=0",(actor,scope,time.time())).fetchone():
+                if not self.db.execute("SELECT 1 FROM agent_tokens t JOIN accounts a ON a.id=t.account_id JOIN agent_devices d ON d.agent_id=t.id AND d.account_id=t.account_id WHERE t.id=? AND t.account_id=? AND t.revoked=0 AND d.revoked=0 AND t.expires>? AND a.expired=0",(actor,scope,time.time())).fetchone():
                     fail("AUTH_REQUIRED","Scoped agent credential expired or revoked.")
                 if actor in ("owner","admin","agent"):fail("ACCESS_DENIED","Scoped identity required.")
                 if (r,f) not in {("read","mount"),("read","task"),("read","permission"),("read","file"),("read","folder"),("write","file"),("delete","file"),("search","file"),("search","content"),("help","command"),("help","error"),("help","schema")}:

@@ -107,3 +107,36 @@ All write/delete/exec command chains now use dual visibility; admin queries them
 
 ### v0.1.4.post1 Windows HTTP hotfix
 Bounded POST bodies are consumed before authorization rejection to avoid TCP resets with unread request data. This is a patch release, not completion of the planned Security Core PRD.
+
+### Local file console and Neon preflight
+
+In the loopback `/owner` screen, connect with the local Owner token and open
+**Permissions → Local files**. Enter a granted mount alias and virtual path
+(`work:/example.txt`). Select a payload to create without overwriting; read
+before replacing or quarantining so the gateway can check the exact SHA-256
+version. An external edit produces a conflict: read again before deciding what
+to replace. Downloads use the last verified read. The file editor is not a
+cloud or Agent API, and arbitrary execution remains disabled.
+
+The signed-in local account's **Local devices** panel lists its own device IDs
+and revokes a selected device and its pending approvals. This does not pair an
+independent computer with a cloud account. The cloud health endpoint reports
+bootstrap liveness, not Neon or cloud-login readiness.
+
+After applying migrations with the operator account, use the dedicated sync
+credential in the trusted execution environment for a read-only catalog check:
+
+```text
+python -m cluster.Plugin.P08_CloudStorage.Task.preflight
+```
+
+This checks TLS connectivity, required tables and the sync role's effective
+grants on the Cluster schema. It executes no application-row queries or writes,
+does not exercise an audit upload, and does not confirm multi-device sync.
+The normal sync tool still requires explicit opt-in. Do not paste Neon
+credentials into chat, PRs, GitHub Pages or logs.
+
+Run the local gateway/browser regression with
+`python tests/browser/owner_files.py` after installing Playwright and Chromium.
+It uses a temporary mounted directory, tests exact content and stale versions,
+quarantine confirmation, local audit rendering, and revoked device credentials.

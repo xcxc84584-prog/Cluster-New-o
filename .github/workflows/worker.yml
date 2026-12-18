@@ -47,20 +47,49 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: 'false'
       - name: Verify deployed public endpoint
+        shell: bash
         run: |
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 -H 'Origin: https://xcxc84584-prog.github.io' -D response.headers https://cluster-new-o-api.xcxc84584.workers.dev/health -o response.json
+          set -euo pipefail
+          URL="https://cluster-new-o-api.xcxc84584.workers.dev/health"
+          READY=0
+          for attempt in {1..12}; do
+            STATUS=$(curl --silent --show-error --max-time 10 -H 'Origin: https://xcxc84584-prog.github.io' -D response.headers -o response.json -w '%{http_code}' "$URL" || true)
+            if [ "$STATUS" = "200" ] && python -m json.tool response.json >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            echo "Health attempt $attempt: HTTP $STATUS, waiting for propagation"
+            sleep 5
+          done
+          if [ "$READY" != "1" ]; then
+            echo "Health endpoint did not return HTTP 200 JSON"
+            head -c 300 response.json || true
+            exit 1
+          fi
           python - <<'PY'
           import json
-          with open('response.json') as f:
-              body = json.load(f)
-          assert body['status'] == 'OK'
-          assert body['service'] == 'cluster-new-o-api'
-          assert body['local_gateway_exposed'] is False
-          assert body['database_verified'] is False
-          assert body['cloud_auth'] is False
-          with open('response.headers') as f:
-              headers = f.read().lower()
-          assert 'access-control-allow-origin: https://xcxc84584-prog.github.io' in headers
-          print('Public bootstrap health and CORS verified; cloud account and database APIs are not enabled.')
+          from pathlib import Path
+          body=json.loads(Path("response.json").read_text())
+          assert body["status"] == "OK"
+          assert body["service"] == "cluster-new-o-api"
+          assert body["local_gateway_exposed"] is False
+          assert body["database_verified"] is False
+          assert body["cloud_auth"] is False
+          headers=Path("response.headers").read_text().lower()
+          assert "access-control-allow-origin: https://xcxc84584-prog.github.io" in headers
+          print("Public bootstrap health and CORS verified.")
           PY
-          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' -X POST https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/auth/login)" = 404
+          CAP_URL="https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/capabilities"
+          CAP_STATUS=$(curl --silent --show-error --max-time 10 -H 'Origin: https://xcxc84584-prog.github.io' -o capabilities.json -w '%{http_code}' "$CAP_URL")
+          test "$CAP_STATUS" = 200
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data=json.loads(Path("capabilities.json").read_text())
+          assert data["version"] == 1
+          assert data["features"]["cloud_auth"]["available"] is False
+          assert data["features"]["local_gateway"]["available"] is False
+          assert data["local_gateway_exposed"] is False
+          print("Cloud capabilities verified.")
+          PY
+          test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -X POST https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/auth/login)" = 404
