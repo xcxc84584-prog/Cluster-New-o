@@ -35,11 +35,11 @@ document.querySelectorAll("[data-panel]").forEach(button=>button.addEventListene
 $("refresh").addEventListener("click",refresh);
 
 const translations = {
- "zh-TW":{subtitle:"Cluster 控制台 · 網頁基礎版",theme:"全域色盤",language:"語言",cloudLabel:"雲端 API：",localLabel:"本機 Gateway：",authLabel:"雲端帳號：",dbLabel:"資料庫：",workspace:"工作空間",permissions:"權限",logs:"日誌",refresh:"重新檢查"},
- en:{subtitle:"Cluster console · Foundation",theme:"Theme",language:"Language",cloudLabel:"Cloud API: ",localLabel:"Local Gateway: ",authLabel:"Cloud account: ",dbLabel:"Database: ",workspace:"Workspace",permissions:"Permissions",logs:"Logs",refresh:"Refresh"},
- fr:{subtitle:"Console Cluster · Base",theme:"Thème",language:"Langue",cloudLabel:"API cloud : ",localLabel:"Passerelle locale : ",authLabel:"Compte cloud : ",dbLabel:"Base de données : ",workspace:"Espace de travail",permissions:"Autorisations",logs:"Journaux",refresh:"Actualiser"},
- ja:{subtitle:"Cluster コンソール · 基本版",theme:"テーマ",language:"言語",cloudLabel:"クラウド API：",localLabel:"ローカル Gateway：",authLabel:"クラウドアカウント：",dbLabel:"データベース：",workspace:"ワークスペース",permissions:"権限",logs:"ログ",refresh:"更新"},
- es:{subtitle:"Consola Cluster · Base",theme:"Tema",language:"Idioma",cloudLabel:"API en la nube: ",localLabel:"Gateway local: ",authLabel:"Cuenta: ",dbLabel:"Base de datos: ",workspace:"Espacio de trabajo",permissions:"Permisos",logs:"Registros",refresh:"Actualizar"},
+ "zh-TW":{subtitle:"Cluster 控制台 · 網頁基礎版",theme:"全域色盤",language:"語言",cloudLabel:"雲端 API：",localLabel:"本機 Gateway：",authLabel:"雲端帳號：",dbLabel:"資料庫：",workspace:"工作空間",permissions:"權限",logs:"日誌",refresh:"重新檢查",login:"登入",loginTitle:"登入 Cluster",loginHint:"雲端登入尚未啟用；本機登入需啟動 Gateway。此頁不會收集帳號或密碼。",localLogin:"開啟本機登入",cloudLogin:"雲端登入（尚未啟用）",close:"關閉"},
+ en:{subtitle:"Cluster console · Foundation",theme:"Theme",language:"Language",cloudLabel:"Cloud API: ",localLabel:"Local Gateway: ",authLabel:"Cloud account: ",dbLabel:"Database: ",workspace:"Workspace",permissions:"Permissions",logs:"Logs",refresh:"Refresh",login:"Sign in",loginTitle:"Sign in to Cluster",loginHint:"Cloud sign-in is not enabled. Start the local Gateway to sign in. This page does not collect credentials.",localLogin:"Open local sign-in",cloudLogin:"Cloud sign-in (unavailable)",close:"Close"},
+ fr:{subtitle:"Console Cluster · Base",theme:"Thème",language:"Langue",cloudLabel:"API cloud : ",localLabel:"Passerelle locale : ",authLabel:"Compte cloud : ",dbLabel:"Base de données : ",workspace:"Espace de travail",permissions:"Autorisations",logs:"Journaux",refresh:"Actualiser",login:"Connexion",loginTitle:"Connexion à Cluster",loginHint:"La connexion cloud n’est pas activée. Démarrez la passerelle locale. Cette page ne collecte aucun identifiant.",localLogin:"Connexion locale",cloudLogin:"Connexion cloud (indisponible)",close:"Fermer"},
+ ja:{subtitle:"Cluster コンソール · 基本版",theme:"テーマ",language:"言語",cloudLabel:"クラウド API：",localLabel:"ローカル Gateway：",authLabel:"クラウドアカウント：",dbLabel:"データベース：",workspace:"ワークスペース",permissions:"権限",logs:"ログ",refresh:"更新",login:"ログイン",loginTitle:"Cluster にログイン",loginHint:"クラウドログインは未対応です。ローカル Gateway を起動してください。このページは認証情報を収集しません。",localLogin:"ローカルログイン",cloudLogin:"クラウドログイン（未対応）",close:"閉じる"},
+ es:{subtitle:"Consola Cluster · Base",theme:"Tema",language:"Idioma",cloudLabel:"API en la nube: ",localLabel:"Gateway local: ",authLabel:"Cuenta: ",dbLabel:"Base de datos: ",workspace:"Espacio de trabajo",permissions:"Permisos",logs:"Registros",refresh:"Actualizar",login:"Iniciar sesión",loginTitle:"Entrar a Cluster",loginHint:"El inicio de sesión en la nube no está disponible. Inicie el Gateway local. Esta página no recopila credenciales.",localLogin:"Inicio local",cloudLogin:"Inicio en nube (no disponible)",close:"Cerrar"},
  hi:{subtitle:"Cluster कंसोल · आधार",theme:"थीम",language:"भाषा",cloudLabel:"क्लाउड API: ",localLabel:"लोकल Gateway: ",authLabel:"क्लाउड खाता: ",dbLabel:"डेटाबेस: ",workspace:"कार्यस्थान",permissions:"अनुमतियाँ",logs:"लॉग",refresh:"रीफ़्रेश"}
 };
 function preference(key,allowed,fallback){
@@ -68,4 +68,5 @@ applyLanguage(preference("language",Object.keys(translations),"zh-TW"));
 $("theme").addEventListener("change",e=>applyTheme(themes.includes(e.target.value)?e.target.value:"purple"));
 $("language").addEventListener("change",e=>applyLanguage(translations[e.target.value]?e.target.value:"zh-TW"));
 
+$("openLogin").addEventListener("click",()=>$("loginDialog").showModal());
 refresh();
