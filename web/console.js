@@ -1,6 +1,6 @@
 "use strict";
 const API = "https://cluster-new-o-api.xcxc84584.workers.dev";
-const LOCAL = "http://127.0.0.1:8000";
+// The local Gateway deliberately does not expose cross-origin status to public Pages.
 const $ = id => document.getElementById(id);
 async function check(url, timeoutMs=3500) {
   const controller = new AbortController();
@@ -15,7 +15,7 @@ async function check(url, timeoutMs=3500) {
 async function refresh() {
   $("cloudStatus").textContent="檢查中…";
   $("localStatus").textContent="檢查中…";
-  const results=await Promise.allSettled([check(API+"/health"),check(LOCAL+"/health"),check(API+"/api/v1/capabilities")]);
+  const results=await Promise.allSettled([check(API+"/health"),check(API+"/api/v1/capabilities")]);
   const cloud=results[0];
   if (cloud.status==="fulfilled" && cloud.value.status==="OK") {
     $("cloudStatus").textContent="正常（"+String(cloud.value.mode||"unknown")+"）";
@@ -26,12 +26,10 @@ async function refresh() {
     $("authStatus").textContent="未知";
     $("dbStatus").textContent="未知";
   }
-  const capabilities=results[2];
-  const cloudEnabled=capabilities.status==="fulfilled" && capabilities.value.features?.cloud_auth?.available===true;
-  $("cloudLogin").disabled=true; // Enable only after the real OAuth/session flow is integrated.
-  $("cloudLogin").dataset.available=String(cloudEnabled);
-  const local=results[1];
-  $("localStatus").textContent=local.status==="fulfilled" && local.value.status==="OK"?"可連接":"未連接／無法從瀏覽器驗證";
+  const capabilities=results[1];
+  $("cloudLogin").disabled=true; // Real cloud login and secure session handling are not implemented.
+  $("cloudLogin").dataset.available="false";
+  $("localStatus").textContent="僅能由本機頁面驗證（未公開跨來源存取）";
 }
 document.querySelectorAll("[data-panel]").forEach(button=>button.addEventListener("click",()=>{
   document.querySelectorAll(".panel").forEach(panel=>panel.hidden=panel.id!==button.dataset.panel);
@@ -73,5 +71,5 @@ $("theme").addEventListener("change",e=>applyTheme(themes.includes(e.target.valu
 $("language").addEventListener("change",e=>applyLanguage(translations[e.target.value]?e.target.value:"zh-TW"));
 
 $("openLogin").addEventListener("click",()=>$("loginDialog").showModal());
-$("cloudLogin").addEventListener("click",()=>{ if($("cloudLogin").dataset.available==="true") window.alert("雲端登入流程尚未整合，請勿輸入密碼。"); });
+
 refresh();
