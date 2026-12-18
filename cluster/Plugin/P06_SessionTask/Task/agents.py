@@ -24,8 +24,9 @@ def audit(db,aid,msg):
     c=Chain(db,aid,uuid.uuid4().hex,"ACCOUNT_AGENT");c.event("ST_AGENT",msg,visibility=3,kind="CHAIN_START");c.end(visibility=3)
 def issue(db,aid):
     raw="ca_"+token(); ident="agent:"+uuid.uuid4().hex; now=time.time()
-    with db:db.execute("INSERT INTO agent_tokens VALUES(?,?,?,?,?,0)",(ident,aid,token_hash(raw),now,now+TTL))
-    with db:db.execute("INSERT INTO agent_devices VALUES(?,?,?,?,0)",("device:"+uuid.uuid4().hex,aid,ident,now))
+    with db:
+        db.execute("INSERT INTO agent_tokens VALUES(?,?,?,?,?,0)",(ident,aid,token_hash(raw),now,now+TTL))
+        db.execute("INSERT INTO agent_devices VALUES(?,?,?,?,0)",("device:"+uuid.uuid4().hex,aid,ident,now))
     audit(db,aid,"Scoped agent credential issued")
     return {"id":ident,"token":raw,"expires":now+TTL}
 def authenticate(db,raw):
@@ -42,11 +43,11 @@ def revoke(db,aid,ident):
         db.execute("UPDATE approvals SET status='DENIED' WHERE actor=? AND status IN ('PENDING','APPROVED')",(ident,))
     audit(db,aid,"Scoped agent credential revoked")
 def approvals(db,aid):
-    return [dict(zip(("id","agent_id","operation_id","target","right","expires","request_hash"),x)) for x in db.execute("SELECT a.id,a.actor,a.op,c.target,c.right_code,a.expires,a.hash FROM approvals a JOIN approval_context c ON c.id=a.id JOIN agent_tokens t ON t.id=a.actor WHERE c.account_id=? AND t.account_id=? AND t.revoked=0 AND t.expires>? AND a.status='PENDING' AND a.expires>? AND a.version=? ORDER BY a.expires LIMIT 100",(aid,aid,time.time(),time.time(),workspaces.version(db,aid)))]
+    return [dict(zip(("id","agent_id","operation_id","target","right","expires","request_hash"),x)) for x in db.execute("SELECT a.id,a.actor,a.op,c.target,c.right_code,a.expires,a.hash FROM approvals a JOIN approval_context c ON c.id=a.id JOIN agent_tokens t ON t.id=a.actor WHERE c.account_id=? AND t.account_id=? AND t.revoked=0 AND EXISTS (SELECT 1 FROM agent_devices d WHERE d.agent_id=t.id AND d.account_id=t.account_id AND d.revoked=0) AND t.expires>? AND a.status='PENDING' AND a.expires>? AND a.version=? ORDER BY a.expires LIMIT 100",(aid,aid,time.time(),time.time(),workspaces.version(db,aid)))]
 def decide(db,aid,ident,approve):
     if not isinstance(ident,str) or type(approve) is not bool:fail("INVALID_ARGUMENT","Approval ID and explicit boolean required.")
     with db:
-        cur=db.execute("UPDATE approvals SET status=? WHERE id=? AND status='PENDING' AND expires>? AND version=? AND id IN (SELECT c.id FROM approval_context c WHERE c.account_id=?) AND actor IN (SELECT id FROM agent_tokens WHERE account_id=? AND revoked=0 AND expires>?)",("APPROVED" if approve else "DENIED",ident,time.time(),workspaces.version(db,aid),aid,aid,time.time()))
+        cur=db.execute("UPDATE approvals SET status=? WHERE id=? AND status='PENDING' AND expires>? AND version=? AND id IN (SELECT c.id FROM approval_context c WHERE c.account_id=?) AND actor IN (SELECT t.id FROM agent_tokens t JOIN agent_devices d ON d.agent_id=t.id AND d.account_id=t.account_id WHERE t.account_id=? AND t.revoked=0 AND d.revoked=0 AND t.expires>?)",("APPROVED" if approve else "DENIED",ident,time.time(),workspaces.version(db,aid),aid,aid,time.time()))
         if cur.rowcount!=1:fail("RESOURCE_NOT_FOUND","Pending account approval unavailable.")
     audit(db,aid,"Scoped agent approval decision recorded")
     return {"approval_id":ident,"approved":approve}
