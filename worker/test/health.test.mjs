@@ -1,0 +1,19 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/index.mjs";
+const env = {ALLOWED_ORIGIN:"https://xcxc84584-prog.github.io",APP_ENV:"production",AUDIT_DATABASE_URL:"never-expose"};
+const req = (path, init) => new Request("https://worker.test"+path,init);
+test("health is public and contains no credentials or false readiness", async()=>{
+ const r=await worker.fetch(req("/health"),env);
+ assert.equal(r.status,200); const b=await r.json(); assert.equal(b.database_verified,false); assert.equal(b.cloud_auth,false); assert(!JSON.stringify(b).includes("never-expose"));
+});
+test("reject sensitive and unsupported routes", async()=>{
+ assert.equal((await worker.fetch(req("/api/v1/auth/login",{method:"POST"}),env)).status,404);
+ assert.equal((await worker.fetch(req("/health",{method:"POST"}),env)).status,405);
+});
+test("only allowed CORS origin gets header",async()=>{
+ for(const origin of [env.ALLOWED_ORIGIN,"https://evil.test"]){
+  const r=await worker.fetch(req("/health",{headers:{Origin:origin}}),env);
+  assert.equal(r.headers.get("Access-Control-Allow-Origin"),origin===env.ALLOWED_ORIGIN?origin:null);
+ }
+});
