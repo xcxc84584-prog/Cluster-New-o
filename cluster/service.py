@@ -37,6 +37,8 @@ class Handler(BaseHTTPRequestHandler):
         return None
     def do_GET(self):
         if not self.valid_host(): self.send(403,{"error":"ACCESS_DENIED"}); return
+        if self.path=="/health":
+            self.send(200,{"status":"OK","service":"cluster-new-o-local-gateway","mode":"trusted-local","cloud_auth":False,"local_gateway_exposed":False}); return
         if self.path in ("/","/index.html","/owner","/workspace","/logo-reference.html"):
             if self.path=="/workspace" and not self.server.accounts.session(cookie(self,"cluster_session")):
                 self.send_response(303); self.send_header("Location","/"); self.end_headers(); return
