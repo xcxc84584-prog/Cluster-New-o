@@ -10,6 +10,8 @@ def initialize(db):
     db.executescript("""
     CREATE TABLE IF NOT EXISTS agent_tokens(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,created REAL NOT NULL,expires REAL NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS agent_tokens_account ON agent_tokens(account_id,expires);
+    CREATE TABLE IF NOT EXISTS agent_devices(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,agent_id TEXT NOT NULL UNIQUE,created REAL NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,FOREIGN KEY(agent_id) REFERENCES agent_tokens(id));
+    CREATE INDEX IF NOT EXISTS agent_devices_account ON agent_devices(account_id,revoked);
     CREATE TABLE IF NOT EXISTS approval_context(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,target TEXT NOT NULL,right_code TEXT NOT NULL);
     """)
 def audit(db,aid,msg):
@@ -17,11 +19,12 @@ def audit(db,aid,msg):
 def issue(db,aid):
     raw="ca_"+token(); ident="agent:"+uuid.uuid4().hex; now=time.time()
     with db:db.execute("INSERT INTO agent_tokens VALUES(?,?,?,?,?,0)",(ident,aid,token_hash(raw),now,now+TTL))
+    with db:db.execute("INSERT INTO agent_devices VALUES(?,?,?,?,0)",("device:"+uuid.uuid4().hex,aid,ident,now))
     audit(db,aid,"Scoped agent credential issued")
     return {"id":ident,"token":raw,"expires":now+TTL}
 def authenticate(db,raw):
     if not isinstance(raw,str) or not raw.startswith("ca_") or len(raw)>128:return None
-    return db.execute("SELECT t.id,t.account_id FROM agent_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.hash=? AND t.revoked=0 AND t.expires>? AND a.expired=0",(token_hash(raw),time.time())).fetchone()
+    return db.execute("SELECT t.id,t.account_id FROM agent_tokens t JOIN accounts a ON a.id=t.account_id JOIN agent_devices d ON d.agent_id=t.id AND d.account_id=t.account_id WHERE t.hash=? AND t.revoked=0 AND d.revoked=0 AND t.expires>? AND a.expired=0",(token_hash(raw),time.time())).fetchone()
 def listing(db,aid):
     return [dict(zip(("id","created","expires","revoked"),x)) for x in db.execute("SELECT id,created,expires,revoked FROM agent_tokens WHERE account_id=? ORDER BY created DESC LIMIT 100",(aid,))]
 def revoke(db,aid,ident):
@@ -29,6 +32,7 @@ def revoke(db,aid,ident):
     with db:
         row=db.execute("UPDATE agent_tokens SET revoked=1 WHERE id=? AND account_id=? AND revoked=0",(ident,aid))
         if not row.rowcount:fail("RESOURCE_NOT_FOUND","Agent credential unavailable.")
+        db.execute("UPDATE agent_devices SET revoked=1 WHERE agent_id=? AND account_id=?",(ident,aid))
         db.execute("UPDATE approvals SET status='DENIED' WHERE actor=? AND status IN ('PENDING','APPROVED')",(ident,))
     audit(db,aid,"Scoped agent credential revoked")
 def approvals(db,aid):
