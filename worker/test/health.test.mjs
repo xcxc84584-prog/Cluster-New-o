@@ -42,3 +42,11 @@ test("capability contract never claims cloud authentication or local access",asy
  assert.equal(body.local_gateway_exposed,false);
  assert.equal(r.headers.get("Access-Control-Allow-Origin"),env.ALLOWED_ORIGIN);
 });
+
+test("public API sends security response headers",async()=>{
+ const r=await worker.fetch(req("/health"),env);
+ assert.equal(r.headers.get("X-Content-Type-Options"),"nosniff");
+ assert.equal(r.headers.get("X-Frame-Options"),"DENY");
+ assert.equal(r.headers.get("Referrer-Policy"),"no-referrer");
+ assert.match(r.headers.get("Content-Security-Policy"),/default-src 'none'/);
+});
