@@ -10,12 +10,12 @@ def main():
         if uri.scheme not in ("postgresql","postgres") or not uri.hostname or not uri.hostname.endswith(".neon.tech") or parse_qs(uri.query).get("sslmode",[None])[0] not in ("verify-full",):
             print("Set CLUSTER_NEON_DATABASE_URL to a Neon PostgreSQL URL with sslmode=verify-full.",file=sys.stderr);return 2
         import psycopg
-        path=Path(__file__).resolve().parents[4]/"db"/"neon"/"001_initial.sql"
+        path=Path(__file__).resolve().parents[4]/"db"/"neon"
         with psycopg.connect(dsn,autocommit=True,connect_timeout=10) as conn:
-            conn.execute(path.read_text(),prepare=False)
+            for migration in sorted(path.glob("*.sql")):conn.execute(migration.read_text(),prepare=False)
             result=conn.execute("SELECT version FROM cluster_new.schema_migrations ORDER BY version DESC LIMIT 1").fetchone()
-            if result!=(1,):raise RuntimeError("Unexpected migration version")
-        print("Neon schema version 1 verified.");return 0
+            if result!=(2,):raise RuntimeError("Unexpected migration version")
+        print("Neon schema version 2 verified.");return 0
     except ImportError:
         print("Install the optional PostgreSQL dependency: pip install '.[neon]'",file=sys.stderr);return 2
     except Exception:

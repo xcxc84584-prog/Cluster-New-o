@@ -13,7 +13,7 @@ def canonical(obj):
 class Chain:
     def __init__(self,db,actor,op,chain_id="EC-01",resource=None):
         self.db=db; self.actor=actor; self.op=op; self.run=uuid.uuid4().hex
-        self.chain_id=chain_id; self.seq=0; self.prev=None; self.resource=resource
+        self.chain_id=chain_id; self.seq=0; self.prev=None; self.resource=resource; self.session=None
         self.started=time.monotonic_ns()
     def event(self,task,message,status="OK",visibility=1,error=None,kind="TASK_END",duration=None):
         # Only server-controlled messages and codes; never log raw payload or path.
@@ -24,7 +24,7 @@ class Chain:
            "project_id":"cluster","plugin_id":task.split("_")[0],"task_id":task,
            "chain_id":self.chain_id,"chain_run_id":self.run,"chain_version":1,"trace_id":self.run,
            "span_id":eid,"parent_span_id":self.prev,"execution_id":eid,"operation_id":self.op,
-           "actor_id":self.actor,"session_id":None,"resource_id":self.resource,
+           "actor_id":self.actor,"session_id":self.session,"resource_id":self.resource,
            "visibility_mask":visibility,"classification_version":1,"policy_version":None,
            "event":kind,"status":status,"error_code":error,"message":message,
            "duration_ms":duration,"source_file":source_name(frame.f_code.co_filename),

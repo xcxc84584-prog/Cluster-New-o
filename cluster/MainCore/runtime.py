@@ -32,25 +32,40 @@ class Core:
             if row: return row[0],key
             if not key: return 0,None
             key=key.rpartition("/")[0]
-    def auth(self,c,alias,key,right,actor,op,reqhash):
-        mask,source=self.permission(alias,key); d=decision(mask,right)
+    def scoped_permission(self,scope,alias,key):
+        return workspaces.effective(self.db,scope,alias,key) if scope else self.permission(alias,key)
+    def scoped_version(self,scope):
+        return workspaces.version(self.db,scope) if scope else self.version()
+    def verify_grant(self,scope,target):
+        if scope:
+            alias,_=split_virtual(target)
+            if not self.db.execute("SELECT 1 FROM account_mounts WHERE account_id=? AND alias=?",(scope,alias)).fetchone():
+                fail("RESOURCE_NOT_FOUND","Account mount unavailable.")
+    def auth(self,c,alias,key,right,actor,op,reqhash,scope=None,create_key=None):
+        mask,source=self.scoped_permission(scope,alias,key); d=decision(mask,right)
+        if create_key is not None and scope:
+            target_decision=decision(self.scoped_permission(scope,alias,create_key)[0],right)
+            if target_decision=="DENY" or d=="DENY":d="DENY"
+            elif target_decision=="REQUEST" or d=="REQUEST":d="REQUEST"
         if d=="DENY":
             c.event("PM_T006","Permission denied","DENIED",3,"PERMISSION_DENIED")
             fail("PERMISSION_DENIED",f"{right} permission denied",next_argv=["cluster","read","permission",alias+":/"+key])
         if d=="REQUEST":
             row=self.db.execute("SELECT id,status,version,expires FROM approvals WHERE actor=? AND op=? AND hash=? ORDER BY rowid DESC LIMIT 1",(actor,op,reqhash)).fetchone()
             if row and row[1] in ("DENIED","USED"): fail("APPROVAL_DENIED","Owner denied approval")
-            if not row or row[2]!=self.version() or row[3]<time.time():
+            if not row or row[2]!=self.scoped_version(scope) or row[3]<time.time():
                 aid=uuid.uuid4().hex
-                with self.db: self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?)",(aid,actor,op,reqhash,self.version(),"PENDING",time.time()+600))
-                row=(aid,"PENDING",self.version(),time.time()+600)
+                with self.db:
+                    self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?)",(aid,actor,op,reqhash,self.scoped_version(scope),"PENDING",time.time()+600))
+                    if scope:self.db.execute("INSERT INTO approval_context VALUES(?,?,?,?)",(aid,scope,alias+":/"+(create_key if create_key is not None else key),right))
+                row=(aid,"PENDING",self.scoped_version(scope),time.time()+600)
             if row[1]!="APPROVED":
                 c.event("PM_T007","Waiting for Owner approval","WAIT",3)
                 fail("APPROVAL_REQUIRED","Owner approval required",approval_id=row[0],operation_id=op)
             with self.db: self.db.execute("UPDATE approvals SET status='USED' WHERE id=?",(row[0],))
             c.event("PM_T007","Owner approval validated",visibility=3)
         c.event("PM_T006","Permission verified")
-    def execute(self,actor,req):
+    def execute(self,actor,req,scope=None):
         op=req.get("operation_id") or uuid.uuid4().hex
         # Public inputs may not determine actor, event destinations or event messages.
         if not isinstance(op,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",op): fail("INVALID_ARGUMENT","Invalid operation ID")
@@ -59,7 +74,8 @@ class Core:
         if not isinstance(opts,dict): fail("INVALID_ARGUMENT","Options must be an object")
         h=digest(canonical([r,f,target,opts]).encode())
         audit=2 if actor=="admin" else 3 if r in ("delete","exec") or f in ("permission","mount","approval") and r=="write" else 1
-        chain=Chain(self.db,actor,op,{"read":"EC-03","write":"EC-04","delete":"EC-07","search":"EC-13"}.get(r,"EC-01"))
+        chain=Chain(self.db,scope or actor,op,{"read":"EC-03","write":"EC-04","delete":"EC-07","search":"EC-13"}.get(r,"EC-01"))
+        chain.session=actor if scope else None
         chain.event("CLI_T001","Command received",visibility=audit,kind="CHAIN_START")
         try:
             if r not in REGISTRY: fail("CLI_ROOT_UNKNOWN","Unknown ROOT",allowed=list(REGISTRY))
@@ -73,13 +89,18 @@ class Core:
             }.get((r,f),set())
             if set(opts)-allowed_options: fail("CLI_OPTION_UNKNOWN","Unsupported option",allowed=sorted(allowed_options))
             chain.event("CLI_T002","Command validated",visibility=audit)
+            if scope:
+                if actor in ("owner","admin","agent"):fail("ACCESS_DENIED","Scoped identity required.")
+                if (r,f) not in {("read","mount"),("read","task"),("read","permission"),("read","file"),("read","folder"),("write","file"),("delete","file"),("search","file"),("search","content"),("help","command"),("help","error"),("help","schema")}:
+                    fail("ACCESS_DENIED","Agent command not permitted in scoped session.")
+                if f in ("file","folder","permission","content"):self.verify_grant(scope,target)
             old=self.db.execute("SELECT hash,status,result FROM operations WHERE actor=? AND id=?",(actor,op)).fetchone()
             if old:
                 if old[0]!=h: fail("OPERATION_CONFLICT","Operation ID payload differs")
                 if old[1] in ("UNKNOWN","COMMITTING"): fail("COMMIT_UNCERTAIN","Prior commit state unknown")
                 if old[1]=="DONE":
                     chain.end("REPLAY",audit); return {"status":"OK","output":json.loads(old[2]),"operation_id":op,"chain_run_id":chain.run}
-            out=self.dispatch(actor,r,f,target,opts,op,h,chain,audit)
+            out=self.dispatch(actor,r,f,target,opts,op,h,chain,audit,scope)
             chain.end(visibility=audit)
             return {"status":"OK","output":out,"operation_id":op,"chain_run_id":chain.run}
         except (ClusterError,OSError,sqlite3.Error) as e:
@@ -96,7 +117,7 @@ class Core:
     def done(self,actor,op,out):
         with self.db: self.db.execute("UPDATE operations SET status='DONE',result=? WHERE actor=? AND id=?",(canonical(out),actor,op))
         return out
-    def dispatch(self,actor,r,f,t,o,op,h,c,audit):
+    def dispatch(self,actor,r,f,t,o,op,h,c,audit,scope=None):
         if r=="help":
             return REGISTRY if f=="command" else GUIDES if f=="error" else {"version":1,"shape":"ROOT FATHER CHILD [OPTIONS]"}
         if actor=="admin":
@@ -111,8 +132,9 @@ class Core:
             return {"state":row[0],"result":json.loads(row[1])}
         if r=="read" and f=="mount":
             result=[]
-            for alias,path in self.db.execute("SELECT alias,path FROM mounts"):
-                if actor=="owner" or decision(self.permission(alias,"")[0],"R")!="DENY":
+            mounts=self.db.execute("SELECT m.alias,m.path FROM mounts m JOIN account_mounts a ON a.alias=m.alias WHERE a.account_id=?",(scope,)) if scope else self.db.execute("SELECT alias,path FROM mounts")
+            for alias,path in mounts:
+                if actor=="owner" or decision(self.scoped_permission(scope,alias,"")[0],"R")!="DENY":
                     result.append({"alias":alias,"path":path if actor=="owner" else alias+":/"})
             return result
         if r=="write" and f=="mount":
@@ -143,19 +165,20 @@ class Core:
             if actor!="owner": fail("ACCESS_DENIED","Agent may not approve its own operation")
             if type(o.get("approve")) is not bool: fail("INVALID_ARGUMENT","Provide approve true or false")
             with self.db:
-                q=self.db.execute("UPDATE approvals SET status=? WHERE id=? AND status='PENDING' AND expires>? AND version=?",("APPROVED" if o["approve"] else "DENIED",t,time.time(),self.version()))
+                q=self.db.execute("UPDATE approvals SET status=? WHERE id=? AND actor='agent' AND status='PENDING' AND expires>? AND version=?",("APPROVED" if o["approve"] else "DENIED",t,time.time(),self.version()))
                 if q.rowcount!=1: fail("RESOURCE_NOT_FOUND","Pending approval unavailable")
             c.event("PM_T007","Owner approval decision recorded",visibility=3)
             return {"approval_id":t,"approved":o["approve"]}
         if r=="exec": fail("SANDBOX_UNAVAILABLE","OS isolation not yet verified")
         if (r,f) not in {("read","file"),("read","folder"),("read","permission"),("write","permission"),("write","file"),("delete","file"),("search","file"),("search","content")}:
             fail("NOT_IMPLEMENTED","Command reserved, not implemented")
+        self.verify_grant(scope,t)
         alias,key,p=resolve(self.db,t,missing=r=="write" and f=="file" and o.get("create") is True)
         c.resource=digest((alias+":/"+key).encode()); c.event("MT_T001","Virtual resource resolved")
-        mask,source=self.permission(alias,key)
+        mask,source=self.scoped_permission(scope,alias,key)
         if r=="read" and f=="permission":
             if actor!="owner" and mask==0: fail("RESOURCE_NOT_FOUND","Resource unavailable")
-            return {"mask":mask,"source":source,"policy_version":self.version(),"rights":{k:decision(mask,k) for k in "RWXD"}}
+            return {"mask":mask,"source":source,"policy_version":self.scoped_version(scope),"rights":{k:decision(mask,k) for k in "RWXD"}}
         if r=="write" and f=="permission":
             if actor!="owner": fail("ACCESS_DENIED","Only Owner may change permissions")
             if not valid_mask(o.get("mask")): fail("MASK_INVALID","Illegal permission mask")
@@ -169,7 +192,7 @@ class Core:
                     self.bump()
             c.event("PM_T004","Policy saved",visibility=3); return {"policy_version":self.version()}
         if r=="read" and f=="folder" or r=="search":
-            if actor!="owner": self.auth(c,alias,key,"R",actor,op,h)
+            if actor!="owner": self.auth(c,alias,key,"R",actor,op,h,scope)
             if not p.is_dir(): fail("INVALID_ARGUMENT","Expected folder")
             entries=[]
             for item in (p.iterdir() if r=="read" else p.iterdir()):
@@ -177,7 +200,7 @@ class Core:
                 virtual=alias+":/"+"/".join(filter(None,[key,rel]))
                 try:
                     aa,kk,pp=resolve(self.db,virtual)
-                    if actor!="owner" and decision(self.permission(aa,kk)[0],"R")!="AUTO": continue
+                    if actor!="owner" and decision(self.scoped_permission(scope,aa,kk)[0],"R")!="AUTO": continue
                     if r=="search" and f=="file" and str(o.get("query","")).lower() not in item.name.lower(): continue
                     if r=="search" and f=="content":
                         if not pp.is_file() or pp.stat().st_size>LIMIT or str(o.get("query","")).casefold() not in pp.read_text(errors="replace").casefold(): continue
@@ -187,7 +210,7 @@ class Core:
             return entries
         right={"read":"R","write":"W","delete":"D"}[r]
         create=r=="write" and o.get("create") is True
-        if actor!="owner": self.auth(c,alias,key.rpartition("/")[0] if create else key,right,actor,op,h)
+        if actor!="owner": self.auth(c,alias,key.rpartition("/")[0] if create else key,right,actor,op,h,scope,key if create else None)
         if not key: fail("PATH_OUT_OF_SCOPE","Cannot mutate mount root")
         if create and p.exists(): fail("RESOURCE_EXISTS","File already exists")
         if not create and not p.is_file(): fail("RESOURCE_NOT_FOUND","File unavailable")

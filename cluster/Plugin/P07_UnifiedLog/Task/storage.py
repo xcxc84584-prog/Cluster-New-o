@@ -44,17 +44,19 @@ def initialize(db):
         db.rollback();raise
 
 FIELDS={"USER ID":"actor","Chain Run ID":"run","Category":"category","Plugin":"plugin_id","Task":"task_id","Error Code":"error_code","Severity":"severity","Trace ID":"trace_id","Operation ID":"operation_id"}
-def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None):
+def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None,through=None,stats=False):
     from ....contracts import fail
     if type(limit) is not int or not 1<=limit<=500:fail("INVALID_ARGUMENT","Log limit must be 1–500.")
     if before is not None and (type(before) is not int or before<1):fail("INVALID_ARGUMENT","Invalid log cursor.")
+    if through is not None and (type(through) is not int or through<0):fail("INVALID_ARGUMENT","Invalid log snapshot.")
     if run is not None and (not isinstance(run,str) or len(run)>128):fail("INVALID_ARGUMENT","Invalid chain ID.")
     if filters is not None and (not isinstance(filters,list) or len(filters)>12):fail("INVALID_ARGUMENT","At most twelve log filters.")
     where=["visibility & ? != 0"]; args=[2 if admin else 1]
     if actor:where.append("actor=?");args.append(actor)
     elif not admin:where.append("actor IN ('owner','agent')")
     if run:where.append("run=?");args.append(run)
-    if before:where.append("seq<?");args.append(before)
+    if through is None:through=db.execute("SELECT coalesce(max(seq),0) FROM log_occurrences").fetchone()[0]
+    where.append("seq<=?");args.append(through)
     for f in filters or []:
         if not isinstance(f,dict) or not isinstance(f.get("type"),str) or not isinstance(f.get("q"),str) or len(f["q"])>256:fail("INVALID_ARGUMENT","Invalid log filter.")
         kind=f["type"]
@@ -68,6 +70,14 @@ def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None):
             field=FIELDS[kind];expression=field if field in ("actor","run") else "json_extract(body,'$."+field+"')"
         else:fail("INVALID_ARGUMENT","Unknown log filter.")
         where.append("instr(lower(coalesce("+expression+",'')),lower(?))>0");args.append(f["q"])
+    summary=None
+    if stats is True:
+        counts=db.execute("SELECT count(*),coalesce(sum(json_extract(body,'$.category')='HTTP'),0),coalesce(sum(json_extract(body,'$.severity')='ERROR'),0),count(DISTINCT run) FROM log_events WHERE "+" AND ".join(where),args).fetchone()
+        hours=[0]*24
+        for hour,n in db.execute("SELECT CAST(strftime('%H',stamp,'+8 hours') AS INTEGER),count(*) FROM log_events WHERE "+" AND ".join(where)+" GROUP BY 1",args):
+            if hour is not None:hours[hour]=n
+        summary=dict(zip(("total","http","errors","runs"),counts));summary["hours"]=hours
+    if before:where.append("seq<?");args.append(before)
     rows=db.execute("SELECT seq,body FROM log_events WHERE "+" AND ".join(where)+" ORDER BY seq DESC LIMIT ?",[*args,limit+1]).fetchall()
     events=[json.loads(r[1]) for r in rows[:limit]]
     # Keep cross-page parents, but never reveal IDs from a different projection.
@@ -79,4 +89,4 @@ def query(db,admin=False,actor=None,run=None,before=None,limit=25,filters=None):
         visible={r[0] for r in db.execute("SELECT id FROM log_occurrences WHERE "+" AND ".join(scope)+" AND id IN ("+",".join("?" for _ in parents)+")",[*params,*parents])}
         for e in events:
             if e.get("parent_span_id") not in visible:e["parent_span_id"]=None
-    return {"events":events,"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
+    return {"events":events,"next_cursor":rows[limit-1][0] if len(rows)>limit else None,"through":through,"summary":summary}

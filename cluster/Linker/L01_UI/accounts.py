@@ -7,6 +7,7 @@ from ..L05_Log.queries import account_logs
 from ...Plugin.P07_UnifiedLog.Task.storage import query
 from ...Plugin.P03_Mount.Task import workspaces
 from ...Plugin.P06_SessionTask.Task.accounts import TTL, SESSION_TTL
+from ...Plugin.P06_SessionTask.Task import agents
 
 def cookie(handler,key):
     jar=SimpleCookie()
@@ -28,12 +29,21 @@ def handle(handler,action,data):
         restored=store.guest_info(guest) if account["kind"]=="visitor" and guest else None
         headers=[header("cluster_visitor",guest,TTL)] if restored and restored["id"]==account["id"] else []
         return {"status":"OK","output":account},headers
+    if action in ("agent-issue","agent-list","agent-revoke","approval-list","approval-decision"):
+        if not account:fail("AUTH_REQUIRED","Sign in to continue.")
+        aid=account["id"]
+        if action=="agent-issue":out=agents.issue(store.db,aid)
+        elif action=="agent-list":out=agents.listing(store.db,aid)
+        elif action=="agent-revoke":agents.revoke(store.db,aid,data.get("id"));out={"revoked":True}
+        elif action=="approval-list":out=agents.approvals(store.db,aid)
+        else:out=agents.decide(store.db,aid,data.get("id"),data.get("approve"))
+        return {"status":"OK","output":out},[]
     if action=="workspace-command":
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
         return {"status":"OK","output":workspaces.command(store.db,account["id"],data)},[]
     if action=="log-page":
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
-        return {"status":"OK","output":query(store.db,actor=account["id"],before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"))},[]
+        return {"status":"OK","output":query(store.db,actor=account["id"],before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"),through=data.get("through"),stats=data.get("stats",False))},[]
     if action=="logs":
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
         return {"status":"OK","output":account_logs(store.db,account)},[]

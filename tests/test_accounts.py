@@ -68,6 +68,15 @@ class AccountTests(unittest.TestCase):
                 self.assertTrue(any(e["error_code"]=="LOGIN_FAILED" for e in admin))
                 self.assertNotIn(password,json.dumps(admin))
                 self.assertFalse(any(e["actor_id"] in (aid,gid) for e in req("/api/v1/commands",cmd,token="o"*32)[1]["output"]))
+                issued=req("/api/v1/auth/agent-issue",{},a)[1]["output"]
+                scoped=issued["token"]
+                self.assertEqual(req("/api/v1/commands",{"root":"read","father":"mount","child":"ALL"},token=scoped)[1]["output"],[])
+                self.assertEqual(req("/admin/v1/audit",cmd,token=scoped)[0],401)
+                self.assertEqual(req("/api/v1/auth/agent-revoke",{"id":issued["id"]},b)[0],400)
+                self.assertEqual(req("/api/v1/auth/agent-revoke",{"id":issued["id"]},a)[0],200)
+                self.assertEqual(req("/api/v1/commands",cmd,token=scoped)[0],401)
+                self.assertEqual(req("/admin")[0],200)
+                self.assertEqual(req("/admin/v1/log-page",{"stats":True},token="a"*32)[0],200)
                 self.assertEqual(req("/api/v1/auth/logout",{},a)[0],200)
                 self.assertEqual(req("/api/v1/auth/logs",{},a)[0],401)
             finally:
