@@ -14,6 +14,12 @@ def initialize(db):
     CREATE INDEX IF NOT EXISTS agent_devices_account ON agent_devices(account_id,revoked);
     CREATE TABLE IF NOT EXISTS approval_context(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,target TEXT NOT NULL,right_code TEXT NOT NULL);
     """)
+    # Upgrade active credentials from installations predating the device table.
+    with db:
+        db.execute("""INSERT INTO agent_devices(id,account_id,agent_id,created,revoked)
+          SELECT 'device:'||substr(t.id,7),t.account_id,t.id,t.created,t.revoked
+          FROM agent_tokens t WHERE NOT EXISTS
+          (SELECT 1 FROM agent_devices d WHERE d.agent_id=t.id)""")
 def audit(db,aid,msg):
     c=Chain(db,aid,uuid.uuid4().hex,"ACCOUNT_AGENT");c.event("ST_AGENT",msg,visibility=3,kind="CHAIN_START");c.end(visibility=3)
 def issue(db,aid):
