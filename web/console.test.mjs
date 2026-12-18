@@ -6,12 +6,13 @@ import vm from "node:vm";
 const html=fs.readFileSync(new URL("./index.html",import.meta.url),"utf8");
 const source=fs.readFileSync(new URL("./console.js",import.meta.url),"utf8");
 
-test("login entry is explicit, non-credential-collecting and cloud-disabled",()=>{
+test("login entry is explicit, non-credential-collecting and cloud-disabled by default",()=>{
  assert.match(html,/id="loginDialog"/);
  assert.match(html,/id="cloudLogin" disabled/);
  assert.match(html,/href="http:\/\/127\.0\.0\.1:8000\/"/);
  assert.doesNotMatch(html,/<input[^>]+type="password"/);
- assert.match(source,/\$\("cloudLogin"\)\.disabled=true/);
+ assert.match(source,/\$\("cloudLogin"\)\.disabled = !ready/);
+ assert.match(source,/API \+ "\/signin"/);
 });
 
 test("public console does not query localhost or store credentials",()=>{
