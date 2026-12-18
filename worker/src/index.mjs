@@ -27,7 +27,7 @@ function response(request, env, status, body) {
 export default {
   async fetch(request,env) {
     const path = new URL(request.url).pathname;
-    if(path !== "/" && path !== "/health") {
+    if(path !== "/" && path !== "/health" && path !== "/api/v1/capabilities") {
       return response(request,env,404,{status:"ERROR",error:{code:"ROUTE_NOT_FOUND",hint:"Cloud account and file APIs are not enabled."}});
     }
     if(request.method === "OPTIONS") {
@@ -35,6 +35,15 @@ export default {
       return new Response(null,{status:204,headers:headersFor(request,env)});
     }
     if(request.method !== "GET") return response(request,env,405,{status:"ERROR",error:{code:"METHOD_NOT_ALLOWED"}});
+    if(path === "/api/v1/capabilities") {
+      return response(request,env,200,{status:"OK",version:1,features:{
+        cloud_auth:{available:false,reason:"NOT_CONFIGURED"},
+        cloud_files:{available:false,reason:"NOT_IMPLEMENTED"},
+        cloud_logs:{available:false,reason:"NOT_IMPLEMENTED"},
+        local_gateway:{available:false,reason:"DEVICE_LOCAL_ONLY"},
+        database:{available:false,reason:"NOT_VERIFIED"}
+      },local_gateway_exposed:false});
+    }
     return response(request,env,200,{status:"OK",service:"cluster-new-o-api",mode:"bootstrap",cloud_auth:false,database_verified:false,local_gateway_exposed:false});
   }
 };
