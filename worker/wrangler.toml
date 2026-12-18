@@ -1,0 +1,5 @@
+name = "cluster-new-o-api"
+main = "src/index.mjs"
+compatibility_date = "2026-12-18"
+workers_dev = true
+keep_vars = true
