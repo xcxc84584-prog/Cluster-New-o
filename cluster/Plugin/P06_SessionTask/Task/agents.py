@@ -1,0 +1,42 @@
+"""Scoped agent credentials. Browser session can issue/revoke; bearer cannot administer."""
+import time,uuid
+from ....audit import Chain
+from ....contracts import fail
+from ...P03_Mount.Task import workspaces
+from .credentials import token,token_hash
+TTL=86400
+
+def initialize(db):
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS agent_tokens(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,created REAL NOT NULL,expires REAL NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS agent_tokens_account ON agent_tokens(account_id,expires);
+    CREATE TABLE IF NOT EXISTS approval_context(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,target TEXT NOT NULL,right_code TEXT NOT NULL);
+    """)
+def audit(db,aid,msg):
+    c=Chain(db,aid,uuid.uuid4().hex,"ACCOUNT_AGENT");c.event("ST_AGENT",msg,visibility=3,kind="CHAIN_START");c.end(visibility=3)
+def issue(db,aid):
+    raw="ca_"+token(); ident="agent:"+uuid.uuid4().hex; now=time.time()
+    with db:db.execute("INSERT INTO agent_tokens VALUES(?,?,?,?,?,0)",(ident,aid,token_hash(raw),now,now+TTL))
+    audit(db,aid,"Scoped agent credential issued")
+    return {"id":ident,"token":raw,"expires":now+TTL}
+def authenticate(db,raw):
+    if not isinstance(raw,str) or not raw.startswith("ca_") or len(raw)>128:return None
+    return db.execute("SELECT t.id,t.account_id FROM agent_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.hash=? AND t.revoked=0 AND t.expires>? AND a.expired=0",(token_hash(raw),time.time())).fetchone()
+def listing(db,aid):
+    return [dict(zip(("id","created","expires","revoked"),x)) for x in db.execute("SELECT id,created,expires,revoked FROM agent_tokens WHERE account_id=? ORDER BY created DESC LIMIT 100",(aid,))]
+def revoke(db,aid,ident):
+    if not isinstance(ident,str):fail("INVALID_ARGUMENT","Agent ID required.")
+    with db:
+        row=db.execute("UPDATE agent_tokens SET revoked=1 WHERE id=? AND account_id=? AND revoked=0",(ident,aid))
+        if not row.rowcount:fail("RESOURCE_NOT_FOUND","Agent credential unavailable.")
+        db.execute("UPDATE approvals SET status='DENIED' WHERE actor=? AND status IN ('PENDING','APPROVED')",(ident,))
+    audit(db,aid,"Scoped agent credential revoked")
+def approvals(db,aid):
+    return [dict(zip(("id","agent_id","operation_id","target","right","expires","request_hash"),x)) for x in db.execute("SELECT a.id,a.actor,a.op,c.target,c.right_code,a.expires,a.hash FROM approvals a JOIN approval_context c ON c.id=a.id JOIN agent_tokens t ON t.id=a.actor WHERE c.account_id=? AND t.account_id=? AND t.revoked=0 AND t.expires>? AND a.status='PENDING' AND a.expires>? AND a.version=? ORDER BY a.expires LIMIT 100",(aid,aid,time.time(),time.time(),workspaces.version(db,aid)))]
+def decide(db,aid,ident,approve):
+    if not isinstance(ident,str) or type(approve) is not bool:fail("INVALID_ARGUMENT","Approval ID and explicit boolean required.")
+    with db:
+        cur=db.execute("UPDATE approvals SET status=? WHERE id=? AND status='PENDING' AND expires>? AND version=? AND id IN (SELECT c.id FROM approval_context c WHERE c.account_id=?) AND actor IN (SELECT id FROM agent_tokens WHERE account_id=? AND revoked=0 AND expires>?)",("APPROVED" if approve else "DENIED",ident,time.time(),workspaces.version(db,aid),aid,aid,time.time()))
+        if cur.rowcount!=1:fail("RESOURCE_NOT_FOUND","Pending account approval unavailable.")
+    audit(db,aid,"Scoped agent approval decision recorded")
+    return {"approval_id":ident,"approved":approve}

@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cluster</title><style>
+:root{--bg:#000;--border:#a970ff;--text:#fff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui;min-height:100dvh;display:grid;place-items:center}main{text-align:center;width:min(360px,94vw);padding:24px}h1{font-size:30px;letter-spacing:2px;margin:12px}button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px}button{cursor:pointer}input{width:100%;accent-color:var(--border)}.controls{display:grid;gap:14px;margin-top:24px}.modes{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}.modes button[aria-pressed=true]{border-color:var(--text)}
+.portal-mark{--portal-bg:var(--bg,#181818);--portal-primary:var(--border,#a1a1a1);--portal-highlight:var(--text,#ffffff);display:inline-block;vertical-align:middle;flex:none;stroke:none;fill:none}
+.portal-mark.portal-inline[width="32"]{width:32px;height:32px;stroke:none}
+.portal-mark.portal-inline[width="80"]{width:80px;height:80px;stroke:none}
+.portal-mark .portal-bg{fill:var(--portal-bg);stroke:none}
+.portal-mark .portal-facets{stroke:var(--portal-bg);stroke-width:1.2;stroke-linejoin:round}
+.portal-mark .portal-primary{fill:var(--portal-primary)}
+.portal-mark .portal-highlight{fill:var(--portal-highlight)}
+.portal-mark .portal-stop-primary{stop-color:var(--portal-primary)}
+.portal-mark .portal-stop-highlight{stop-color:var(--portal-highlight)}
+.portal-mark .portal-index{fill:none;stroke:var(--portal-primary);stroke-linejoin:round}
+.portal-mark .portal-core{animation:portal-breathe 5s ease-in-out infinite}
+.portal-mark .portal-energy{fill:none;stroke:var(--portal-highlight);stroke-width:2.4;stroke-linecap:round;stroke-dasharray:24 504;opacity:0}
+.portal-mark[data-portal-mode="boot"] .portal-facet>path,.portal-mark[data-portal-mode="loading"] .portal-facet>path{animation:portal-activate .6s ease-out backwards;animation-delay:var(--portal-delay)}
+.portal-mark[data-portal-mode="loading"] .portal-energy{opacity:.95;animation:portal-flow 2.8s linear infinite}
+.portal-mark[data-portal-mode="loading"] .portal-index-inner{stroke:var(--portal-highlight)}
+.portal-mark[data-portal-mode="loading"] .portal-facet[data-pending]{opacity:.42}
+.portal-mark[data-portal-mode="loading"] .portal-facet:not([data-pending]){opacity:1}
+@keyframes portal-breathe{0%,100%{opacity:1}50%{opacity:.72}}
+@keyframes portal-activate{from{opacity:.15}to{opacity:1}}
+@keyframes portal-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-528}}
+@media(prefers-reduced-motion:reduce){.portal-mark .portal-core,.portal-mark[data-portal-mode] .portal-facet>path,.portal-mark[data-portal-mode] .portal-energy{animation:none}.portal-mark .portal-core{opacity:1}}
+</style><main><div id="mark"></div><h1>Cluster</h1><output id="pct"></output><div class="controls"><div class="modes"><button data-mode="idle">待機</button><button data-mode="boot">啟動</button><button data-mode="loading">載入</button><button data-mode="unknown">不定進度</button></div><label id="range">模擬載入進度<input id="progress" type="range" min="0" max="100" value="50"></label><label>全域色盤 <select id="theme"><option value="0">極光紫</option><option value="1">原版灰</option><option value="2">白</option><option value="3">霧藍</option><option value="4">抹茶綠</option></select></label></div></main><script>
+const facets=["M100 12L176.2 56L150.2 71L100 42Z","M176.2 56V144L150.2 129V71Z","M176.2 144L100 188V158L150.2 129Z","M100 188L23.8 144L49.8 129L100 158Z","M23.8 144V56L49.8 71V129Z","M23.8 56L100 12V42L49.8 71Z"];
+const perimeter="M100 12L176.2 56V144L100 188L23.8 144V56Z";
+function portalContent(id){
+ const gradient=(suffix,a,b)=>`<linearGradient id="${id}-${suffix}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="portal-stop-${a}"/><stop offset="1" class="portal-stop-${b}"/></linearGradient>`;
+ return `<defs>${gradient("top","highlight","primary")}${gradient("bottom","primary","highlight")}</defs><rect class="portal-bg" width="200" height="200" rx="26"/><g class="portal-facets">${facets.map((d,i)=>`<g class="portal-facet" style="--portal-delay:${i*100}ms"><path d="${d}" ${i===0||i===3?`fill="url(#${id}-${i===0?"top":"bottom"})"`:'class="portal-primary"'}${i===2?' opacity=".83"':i===5?' opacity=".8"':""}/></g>`).join("")}</g><path class="portal-index" d="M100 49L144.2 74.5V125.5L100 151L55.8 125.5V74.5Z" opacity=".55" stroke-width="1"/><path class="portal-index portal-index-inner" d="M100 65L130.3 82.5V117.5L100 135L69.7 117.5V82.5Z" stroke-width="1.8"/><g class="portal-core"><path class="portal-highlight" d="M100 77L123 100L100 123L77 100Z"/><path class="portal-primary" d="M100 77L123 100H100Z" opacity=".6"/><path class="portal-primary" d="M77 100L100 123V100Z" opacity=".45"/></g><path class="portal-energy" d="${perimeter}" pathLength="528"/>`;
+}
+function setBrandProgress(svg,value,max=100){
+ if(!svg)return;
+ const ratio=Number.isFinite(value)&&Number.isFinite(max)&&max>0?Math.max(0,Math.min(1,value/max)):null;
+ const mode=ratio===1?"idle":"loading";
+ if(svg.dataset.portalMode!==mode)svg.dataset.portalMode=mode;
+ const done=ratio===null?6:Math.floor(ratio*6);
+ svg.querySelectorAll(".portal-facet").forEach((facet,i)=>facet.toggleAttribute("data-pending",i>=done));
+}
+const mark=document.getElementById('mark');mark.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" class="portal-mark" data-portal-logo="portal-preview" data-portal-mode="idle" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="Cluster" focusable="false">${portalContent('portal-preview')}</svg>`;const svg=mark.querySelector('svg'),progress=document.getElementById('progress'),pct=document.getElementById('pct'),range=document.getElementById('range');let mode='idle';function update(){const p=Number(progress.value);setBrandProgress(svg,mode==='idle'||mode==='boot'?100:mode==='unknown'?null:p);if(mode==='boot')svg.dataset.portalMode='boot';pct.textContent=mode==='loading'?p+'%':mode==='unknown'?'···':'';range.hidden=mode!=='loading';document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)))}document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;update()});progress.oninput=update;const colors=[['#000000','#a970ff','#ffffff'],['#181818','#a1a1a1','#ffffff'],['#f3f3f3','#888888','#222222'],['#eaf1f8','#7196b8','#354c62'],['#e9f1e6','#86a77c','#3b5540']];document.getElementById('theme').onchange=e=>colors[Number(e.target.value)].forEach((c,i)=>document.documentElement.style.setProperty(['--bg','--border','--text'][i],c));update();
+</script></html>
