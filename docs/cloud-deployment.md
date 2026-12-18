@@ -6,9 +6,14 @@ The original UI and HTTP gateway behavior are unchanged.
 
 - GitHub Pages: Settings → Pages → GitHub Actions. The Pages workflow publishes
   `web/` on main changes.
-- Cloudflare: use the existing Worker named `cluster-new-o-api`, production
-  branch main, root directory `worker`, deploy command `npx wrangler deploy`.
-  The Worker configuration preserves dashboard variables; do not connect other Workers.
+- Cloudflare: GitHub Actions workflow `.github/workflows/worker.yml` runs the
+  Worker tests, deploys only `cluster-new-o-api` from main, and checks the public
+  health endpoint, CORS, and rejection of the disabled login route. It uses
+  repository Secrets `CLOUDFLARE_API_TOKEN` (individual Worker Editor only) and
+  `CLOUDFLARE_ACCOUNT_ID`. No deploy credentials are given to PR jobs. Do not
+  enable Cloudflare Builds with the old Cluster Note token. The Worker config
+  preserves dashboard variables. Collaborators with workflow write access must
+  be trusted; rotate the deployment token when necessary.
 - Production variables: `APP_ENV=production`, `ALLOWED_ORIGIN=https://xcxc84584-prog.github.io`.
 - Tests: `node --test worker/test/health.test.mjs`. Live smoke test: GET /health.
   This endpoint reports bootstrap status, not database connectivity.
