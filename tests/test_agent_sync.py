@@ -73,9 +73,16 @@ class TestAgentSync(unittest.TestCase):
         write=call("write","file","one:/file.txt","device-revoke-op",data="YQ==",expected_version=read["version"])
         self.assertEqual(write["error"]["code"],"APPROVAL_REQUIRED")
         approval_id=write["error"]["approval_id"]
-        with self.db:
-            self.db.execute("UPDATE agent_devices SET revoked=1 WHERE agent_id=?",(issued["id"],))
+        device = agents.list_devices(self.db, self.a)[0]
+        self.assertNotIn("token", device)
+        self.assertEqual(agents.list_devices(self.db, self.b), [])
+        with self.assertRaises(ClusterError):
+            agents.revoke_device(self.db, self.b, device["id"])
+        self.assertEqual(agents.revoke_device(self.db, self.a, device["id"]), {"revoked": True})
+        self.assertEqual(agents.list_devices(self.db, self.a)[0]["revoked"], 1)
         self.assertIsNone(agents.authenticate(self.db,issued["token"]))
+        self.assertEqual(call("read","file","one:/file.txt")["error"]["code"], "AUTH_REQUIRED")
+        self.assertEqual(self.db.execute("SELECT status FROM approvals WHERE id=?", (approval_id,)).fetchone(), ("DENIED",))
         self.assertFalse(any(x["id"]==approval_id for x in agents.approvals(self.db,self.a)))
         with self.assertRaises(ClusterError):
             agents.decide(self.db,self.a,approval_id,True)

@@ -12,10 +12,15 @@ async function check(url, timeoutMs=3500) {
     return await response.json();
   } finally { clearTimeout(timeout); }
 }
+let probeGeneration = 0;
 async function refresh() {
+  const generation = ++probeGeneration;
+  window.clusterProgress?.(null);
   $("cloudStatus").textContent="檢查中…";
   $("localStatus").textContent="檢查中…";
   const results=await Promise.allSettled([check(API+"/health"),check(API+"/api/v1/capabilities")]);
+  if (generation !== probeGeneration) return;
+  window.clusterProgress?.(1, 1);
   const cloud=results[0];
   if (cloud.status==="fulfilled" && cloud.value.status==="OK") {
     $("cloudStatus").textContent="正常（"+String(cloud.value.mode||"unknown")+"）";

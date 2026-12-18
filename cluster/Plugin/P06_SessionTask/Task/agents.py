@@ -51,3 +51,30 @@ def decide(db,aid,ident,approve):
         if cur.rowcount!=1:fail("RESOURCE_NOT_FOUND","Pending account approval unavailable.")
     audit(db,aid,"Scoped agent approval decision recorded")
     return {"approval_id":ident,"approved":approve}
+
+
+def list_devices(db, aid):
+    """List the signed-in account's device identities, never their credentials."""
+    rows = db.execute(
+        """SELECT d.id,d.agent_id,d.created,t.expires,(d.revoked OR t.revoked)
+           FROM agent_devices d JOIN agent_tokens t
+             ON t.id=d.agent_id AND t.account_id=d.account_id
+           WHERE d.account_id=? ORDER BY d.created DESC,d.id LIMIT 100""", (aid,))
+    return [dict(zip(("id", "agent_id", "created", "expires", "revoked"), row)) for row in rows]
+
+
+def revoke_device(db, aid, device_id):
+    """Revoke a paired identity and cancel its pending grants atomically."""
+    if not isinstance(device_id, str) or len(device_id) > 80:
+        fail("INVALID_ARGUMENT", "Device ID required.")
+    with db:
+        row = db.execute(
+            "SELECT agent_id FROM agent_devices WHERE id=? AND account_id=? AND revoked=0",
+            (device_id, aid)).fetchone()
+        if not row:
+            fail("RESOURCE_NOT_FOUND", "Account device unavailable.")
+        db.execute("UPDATE agent_devices SET revoked=1 WHERE id=? AND account_id=?", (device_id, aid))
+        db.execute("UPDATE approvals SET status='DENIED' WHERE actor=? AND status IN ('PENDING','APPROVED')",
+                   (row[0],))
+    audit(db, aid, "Paired local device revoked")
+    return {"revoked": True}

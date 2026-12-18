@@ -29,12 +29,14 @@ def handle(handler,action,data):
         restored=store.guest_info(guest) if account["kind"]=="visitor" and guest else None
         headers=[header("cluster_visitor",guest,TTL)] if restored and restored["id"]==account["id"] else []
         return {"status":"OK","output":account},headers
-    if action in ("agent-issue","agent-list","agent-revoke","approval-list","approval-decision"):
+    if action in ("agent-issue","agent-list","agent-revoke","approval-list","approval-decision","device-list","device-revoke"):
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
         aid=account["id"]
         if action=="agent-issue":out=agents.issue(store.db,aid)
         elif action=="agent-list":out=agents.listing(store.db,aid)
         elif action=="agent-revoke":agents.revoke(store.db,aid,data.get("id"));out={"revoked":True}
+        elif action=="device-list":out=agents.list_devices(store.db,aid)
+        elif action=="device-revoke":out=agents.revoke_device(store.db,aid,data.get("id"))
         elif action=="approval-list":out=agents.approvals(store.db,aid)
         else:out=agents.decide(store.db,aid,data.get("id"),data.get("approve"))
         return {"status":"OK","output":out},[]

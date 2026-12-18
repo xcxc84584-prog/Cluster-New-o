@@ -41,6 +41,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host(): self.send(403,{"error":"ACCESS_DENIED"}); return
         if self.path=="/health":
             self.send(200,{"status":"OK","service":"cluster-new-o-local-gateway","mode":"trusted-local","cloud_auth":False,"local_gateway_exposed":False}); return
+        if self.path=="/assets/portal.js":
+            self.send(200,(UI.parent/"web"/"portal.js").read_bytes(),"text/javascript; charset=utf-8"); return
+        if self.path=="/assets/owner-files.js":
+            self.send(200,(UI/"owner-files.js").read_bytes(),"text/javascript; charset=utf-8"); return
         if self.path in ("/","/index.html","/owner","/workspace","/logo-reference.html"):
             if self.path=="/workspace" and not self.server.accounts.session(cookie(self,"cluster_session")):
                 self.send_response(303); self.send_header("Location","/"); self.end_headers(); return
