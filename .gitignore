@@ -8,3 +8,6 @@ dist/
 
 .env
 .env.*
+
+worker/dist/
+worker/node_modules/

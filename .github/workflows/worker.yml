@@ -2,17 +2,29 @@ name: Worker
 on:
   push:
     branches: [main]
-    paths: ['worker/**', '.github/workflows/worker.yml']
+    paths: ['worker/**', 'db/cloud-auth/**', 'ui/login.html', 'web/portal.js', '.github/workflows/worker.yml']
   pull_request:
     branches: [main]
-    paths: ['worker/**', '.github/workflows/worker.yml']
+    paths: ['worker/**', 'db/cloud-auth/**', 'ui/login.html', 'web/portal.js', '.github/workflows/worker.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,7 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test worker/test/health.test.mjs
+      - run: npm ci --ignore-scripts
+        working-directory: worker
+      - run: python worker/scripts/build-ui.py
+      - run: npm --prefix worker test
+        env:
+          V13_TEST_PG_URL: postgresql://postgres:ci-fixture-only@127.0.0.1:5432/postgres
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
@@ -36,6 +53,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: python worker/scripts/build-ui.py
+      - run: npm ci --ignore-scripts
+        working-directory: worker
       - name: Install Wrangler
         run: npm install --no-save --no-package-lock --ignore-scripts wrangler@4
         working-directory: worker
@@ -50,22 +70,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="https://cluster-new-o-api.xcxc84584.workers.dev/health"
+          BASE=https://cluster-new-o-api.xcxc84584.workers.dev
+          ORIGIN=https://xcxc84584-prog.github.io
           READY=0
           for attempt in {1..12}; do
-            STATUS=$(curl --silent --show-error --max-time 10 -H 'Origin: https://xcxc84584-prog.github.io' -D response.headers -o response.json -w '%{http_code}' "$URL" || true)
-            if [ "$STATUS" = "200" ] && python -m json.tool response.json >/dev/null 2>&1; then
+            Q="?build=${GITHUB_SHA}&attempt=$attempt"
+            HEALTH=$(curl --silent --show-error --max-time 10 -H "Origin: $ORIGIN" -D response.headers -o response.json -w '%{http_code}' "$BASE/health$Q" || true)
+            CAP=$(curl --silent --show-error --max-time 10 -H "Origin: $ORIGIN" -o capabilities.json -w '%{http_code}' "$BASE/api/v1/capabilities$Q" || true)
+            if [ "$HEALTH" = "200" ] && [ "$CAP" = "200" ] && python -m json.tool response.json >/dev/null 2>&1 && python -m json.tool capabilities.json >/dev/null 2>&1; then
               READY=1
               break
             fi
-            echo "Health attempt $attempt: HTTP $STATUS, waiting for propagation"
+            echo "Attempt $attempt: health $HEALTH, capabilities $CAP"
             sleep 5
           done
-          if [ "$READY" != "1" ]; then
-            echo "Health endpoint did not return HTTP 200 JSON"
-            head -c 300 response.json || true
-            exit 1
-          fi
+          test "$READY" = 1
           python - <<'PY'
           import json
           from pathlib import Path
@@ -73,23 +92,22 @@ jobs:
           assert body["status"] == "OK"
           assert body["service"] == "cluster-new-o-api"
           assert body["local_gateway_exposed"] is False
-          assert body["database_verified"] is False
-          assert body["cloud_auth"] is False
+          assert type(body["database_verified"]) is bool
+          assert body["cloud_auth"] == body["database_verified"]
           headers=Path("response.headers").read_text().lower()
           assert "access-control-allow-origin: https://xcxc84584-prog.github.io" in headers
           print("Public bootstrap health and CORS verified.")
           PY
-          CAP_URL="https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/capabilities"
-          CAP_STATUS=$(curl --silent --show-error --max-time 10 -H 'Origin: https://xcxc84584-prog.github.io' -o capabilities.json -w '%{http_code}' "$CAP_URL")
-          test "$CAP_STATUS" = 200
           python - <<'PY'
           import json
           from pathlib import Path
           data=json.loads(Path("capabilities.json").read_text())
           assert data["version"] == 1
-          assert data["features"]["cloud_auth"]["available"] is False
+          health=json.loads(Path("response.json").read_text())
+          assert data["features"]["cloud_auth"]["available"] == health["cloud_auth"]
           assert data["features"]["local_gateway"]["available"] is False
           assert data["local_gateway_exposed"] is False
           print("Cloud capabilities verified.")
           PY
-          test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -X POST https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/auth/login)" = 404
+          EXPECTED="$(python -c 'import json; print(403 if json.load(open("response.json"))["cloud_auth"] else 404)')"
+          test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -H 'Origin: https://xcxc84584-prog.github.io' -X POST https://cluster-new-o-api.xcxc84584.workers.dev/api/v1/auth/login)" = "$EXPECTED"
