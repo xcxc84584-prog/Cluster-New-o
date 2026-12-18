@@ -17,3 +17,16 @@ test("only allowed CORS origin gets header",async()=>{
   assert.equal(r.headers.get("Access-Control-Allow-Origin"),origin===env.ALLOWED_ORIGIN?origin:null);
  }
 });
+
+test("default GitHub Pages origin is allowed without extra env setup",async()=>{
+ const r=await worker.fetch(req("/health",{headers:{Origin:"https://xcxc84584-prog.github.io"}}),{});
+ assert.equal(r.headers.get("Access-Control-Allow-Origin"),"https://xcxc84584-prog.github.io");
+});
+test("preflight allows only configured origins",async()=>{
+ const ok=await worker.fetch(req("/health",{method:"OPTIONS",headers:{Origin:env.ALLOWED_ORIGIN}}),env);
+ assert.equal(ok.status,204);
+ assert.equal(ok.headers.get("Access-Control-Allow-Origin"),env.ALLOWED_ORIGIN);
+ const denied=await worker.fetch(req("/health",{method:"OPTIONS",headers:{Origin:"https://evil.test"}}),env);
+ assert.equal(denied.status,403);
+ assert.equal(denied.headers.get("Access-Control-Allow-Origin"),null);
+});
