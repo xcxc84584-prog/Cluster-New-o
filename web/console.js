@@ -28,7 +28,7 @@ async function refresh() {
   }
   const capabilities=results[2];
   const cloudEnabled=capabilities.status==="fulfilled" && capabilities.value.features?.cloud_auth?.available===true;
-  $("cloudLogin").disabled=!cloudEnabled;
+  $("cloudLogin").disabled=true; // Enable only after the real OAuth/session flow is integrated.
   $("cloudLogin").dataset.available=String(cloudEnabled);
   const local=results[1];
   $("localStatus").textContent=local.status==="fulfilled" && local.value.status==="OK"?"可連接":"未連接／無法從瀏覽器驗證";
