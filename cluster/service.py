@@ -4,18 +4,21 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from .core import Core
 from .contracts import ClusterError
+from .Plugin.P06_SessionTask.Task.accounts import Accounts
+from .Linker.L01_UI.accounts import handle, cookie
 UI=Path(__file__).resolve().parent.parent/"ui"
 class Server(HTTPServer):
     def __init__(self,port,core,tokens):
-        self.core=core; self.tokens=tokens
+        self.core=core; self.tokens=tokens; self.accounts=Accounts(core.db)
         super().__init__(("127.0.0.1",port),Handler)
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
-    def send(self,status,data,kind="application/json"):
+    def send(self,status,data,kind="application/json",cookies=()):
         if kind=="application/json": data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status); self.send_header("Content-Type",kind); self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; connect-src 'self'")
+        for value in cookies: self.send_header("Set-Cookie",value)
         self.end_headers(); self.wfile.write(data)
     def valid_host(self):
         port=self.server.server_port
@@ -27,14 +30,31 @@ class Handler(BaseHTTPRequestHandler):
         return None
     def do_GET(self):
         if not self.valid_host(): self.send(403,{"error":"ACCESS_DENIED"}); return
-        if self.path in ("/","/index.html","/logo-reference.html"):
-            path=UI/("index.html" if self.path=="/" else self.path[1:])
+        if self.path in ("/","/index.html","/owner","/workspace","/logo-reference.html"):
+            if self.path=="/workspace" and not self.server.accounts.session(cookie(self,"cluster_session")):
+                self.send_response(303); self.send_header("Location","/"); self.end_headers(); return
+            path=UI/("login.html" if self.path in ("/","/index.html") else "index.html" if self.path in ("/owner","/workspace") else "logo-reference.html")
             self.send(200,path.read_bytes(),"text/html; charset=utf-8"); return
         self.send(404,{"error":"NOT_FOUND"})
     def do_POST(self):
         origin=self.headers.get("Origin")
         if not self.valid_host() or origin not in (None,"http://"+self.headers.get("Host","")):
             self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}}); return
+        if self.path.startswith("/api/v1/auth/"):
+            # Browser cookie actions require same-origin POST, including login.
+            if origin!="http://"+self.headers.get("Host",""):
+                self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}}); return
+            try:
+                count=int(self.headers.get("Content-Length","0"))
+                if not 0<count<=8192: raise ValueError()
+                data=json.loads(self.rfile.read(count))
+                if not isinstance(data,dict): raise ValueError()
+                result,cookies=handle(self,self.path.rsplit("/",1)[-1],data)
+                self.send(200 if result["status"]=="OK" else 400,result,cookies=cookies)
+            except ClusterError as e:self.send(401 if e.code=="AUTH_REQUIRED" else 400,{"status":"ERROR","error":e.as_dict()})
+            except (ValueError,TypeError,UnicodeError):self.send(400,{"status":"ERROR","error":{"code":"INVALID_ARGUMENT"}})
+            except Exception:self.send(503,{"status":"ERROR","error":{"code":"AUDIT_UNAVAILABLE"}})
+            return
         role=self.actor()
         if not role: self.send(401,{"status":"ERROR","error":{"code":"AUTH_REQUIRED"}}); return
         if self.path not in ("/api/v1/commands","/admin/v1/audit"):

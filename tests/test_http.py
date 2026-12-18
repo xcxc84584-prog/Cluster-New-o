@@ -12,7 +12,7 @@ class GatewayTests(unittest.TestCase):
                 url=f"http://127.0.0.1:{port}/"
                 for _ in range(50):
                     try:
-                        with urllib.request.urlopen(url,timeout=.2) as response:self.assertIn(b"Cluster Log V1.27",response.read())
+                        with urllib.request.urlopen(url+"owner",timeout=.2) as response:self.assertIn(b"Cluster Log V1.27",response.read())
                         break
                     except OSError:time.sleep(.1)
                 else:self.fail("service failed to start")

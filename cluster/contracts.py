@@ -1,5 +1,5 @@
 """Versioned command and permission contracts (single registry)."""
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 REGISTRY = {
     "read": ("file","folder","permission","mount","log","chain","task"),
     "write": ("file","folder","permission","mount","approval","config"),
@@ -10,6 +10,11 @@ REGISTRY = {
     "help": ("command","error","schema"),
 }
 GUIDES = {
+    "ACCOUNT_INVALID": (2,"Use 3–40 permitted account characters."),
+    "PASSWORD_INVALID": (2,"Choose a password of 8–128 characters."),
+    "PASSWORD_MISMATCH": (2,"Enter the same password twice."),
+    "ACCOUNT_EXISTS": (2,"Sign in or choose a different account."),
+    "LOGIN_FAILED": (3,"Check the account and password, then try again."),
     "CLI_ROOT_UNKNOWN": (2,"Use cluster help command ALL."),
     "CLI_FATHER_UNKNOWN": (2,"Use cluster help command ROOT."),
     "CLI_CHILD_REQUIRED": (2,"Provide an explicit mount alias, relative path or ID."),
@@ -43,8 +48,4 @@ class ClusterError(Exception):
         return {"code":self.code,"message":str(self),"guide":guide,"exit_code":exit_code,
                 "safe_to_retry":False, **self.details}
 def fail(code,message,**details): raise ClusterError(code,message,**details)
-def valid_mask(mask):
-    return type(mask) is int and 0 <= mask <= 255 and not ((mask >> 4) & mask & 15)
-def decision(mask, right):
-    b=3-"RWXD".index(right)
-    return "AUTO" if mask & (1<<b) else "REQUEST" if mask & (1<<(b+4)) else "DENY"
+from .Plugin.P02_Permission.Task.masks import valid_mask, decision
