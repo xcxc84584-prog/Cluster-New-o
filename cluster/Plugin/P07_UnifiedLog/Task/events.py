@@ -1,5 +1,6 @@
 """One canonical event envelope, two disjoint query projections."""
 import datetime, inspect, json, time, uuid
+from .storage import insert,query
 from pathlib import Path
 PACKAGE_ROOT=Path(__file__).resolve().parents[3]
 def source_name(filename):
@@ -28,23 +29,20 @@ class Chain:
            "event":kind,"status":status,"error_code":error,"message":message,
            "duration_ms":duration,"source_file":source_name(frame.f_code.co_filename),
            "source_line":frame.f_lineno,"attributes":{"sequence":self.seq,"attempt":1,"iteration":None,"depends_on":[]}}
-        body=canonical(e)
-        with self.db:
-            if visibility&1: self.db.execute("INSERT INTO local_events VALUES(?,?,?)",(eid,self.run,body))
-            if visibility&2: self.db.execute("INSERT INTO admin_events VALUES(?,?,?)",(eid,self.run,body))
+        with self.db: insert(self.db,e)
         self.prev=eid
         return e
     def end(self,status="OK",visibility=1,error=None):
         self.event("ST_T010","Operation finished",status,visibility,error,"CHAIN_END",
                    (time.monotonic_ns()-self.started)/1e6)
 def projection(db,admin=False,run=None,actor=None):
-    table="admin_events" if admin else "local_events"
-    clauses=[]; params=[]
-    if run: clauses.append("run=?"); params.append(run)
-    if actor: clauses.append("json_extract(body,'$.actor_id')=?"); params.append(actor)
-    elif not admin: clauses.append("json_extract(body,'$.actor_id') IN ('owner','agent')")
-    rows=db.execute("SELECT body FROM "+table+(" WHERE "+" AND ".join(clauses) if clauses else "")+" ORDER BY rowid DESC LIMIT 5000",params).fetchall()
-    events=[json.loads(r[0]) for r in reversed(rows)]
+    # Legacy CLI contract (bounded 5000), new UI uses cursor pages.
+    events=[]; cursor=None
+    while len(events)<5000:
+        result=query(db,admin=admin,actor=actor,run=run,before=cursor,limit=min(500,5000-len(events)))
+        events.extend(result["events"]);cursor=result["next_cursor"]
+        if cursor is None:break
+    events.reverse()
     visible={e["event_id"] for e in events}
     for e in events:
         if e["parent_span_id"] not in visible: e["parent_span_id"]=None

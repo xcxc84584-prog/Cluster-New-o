@@ -3,9 +3,11 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "cluster-new-o"
-version = "0.1.1"
+version = "0.1.2"
 description = "Trusted-local Cluster development milestone"
 requires-python = ">=3.10"
+[project.optional-dependencies]
+neon = ["psycopg[binary]>=3.2,<4"]
 [project.scripts]
 cluster = "cluster.cli:main"
 cluster-service = "cluster.service:main"

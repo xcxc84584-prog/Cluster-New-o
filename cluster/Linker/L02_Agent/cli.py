@@ -12,7 +12,7 @@ def main(argv=None):
         print(json.dumps({"status":"ERROR","error":{"code":"CLI_CHILD_REQUIRED","guide":"Supply ROOT FATHER CHILD."}}),file=sys.stderr);return 2
     p=argparse.ArgumentParser(prog="cluster",exit_on_error=False)
     p.add_argument("--json",action="store_true");p.add_argument("--operation-id")
-    p.add_argument("--path");p.add_argument("--mask",type=int);p.add_argument("--expected-version")
+    p.add_argument("--account");p.add_argument("--path");p.add_argument("--mask",type=int);p.add_argument("--expected-version")
     p.add_argument("--cascade",action="store_true");p.add_argument("--create",action="store_true")
     p.add_argument("--stdin",action="store_true");p.add_argument("--confirm",action="store_true")
     p.add_argument("--approve",choices=["true","false"]);p.add_argument("--query")

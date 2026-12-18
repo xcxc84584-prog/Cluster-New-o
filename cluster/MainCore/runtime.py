@@ -4,6 +4,8 @@ from ..contracts import *
 from ..paths import *
 from ..audit import Chain, canonical
 from ..Linker.L05_Log.queries import owner_logs, admin_logs
+from ..Plugin.P07_UnifiedLog.Task.storage import initialize as initialize_logs
+from ..Plugin.P03_Mount.Task import workspaces
 LIMIT=8*1024*1024
 def digest(data): return hashlib.sha256(data).hexdigest()
 class Core:
@@ -18,9 +20,9 @@ class Core:
         INSERT INTO meta SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM meta);
         CREATE TABLE IF NOT EXISTS operations(actor TEXT,id TEXT,hash TEXT,status TEXT,result TEXT,PRIMARY KEY(actor,id));
         CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,actor TEXT,op TEXT,hash TEXT,version INTEGER,status TEXT,expires REAL);
-        CREATE TABLE IF NOT EXISTS local_events(id TEXT PRIMARY KEY,run TEXT,body TEXT);
-        CREATE TABLE IF NOT EXISTS admin_events(id TEXT PRIMARY KEY,run TEXT,body TEXT);
         """)
+        initialize_logs(self.db)
+        workspaces.initialize(self.db)
         with self.db: self.db.execute("UPDATE operations SET status='UNKNOWN' WHERE status='COMMITTING'")
     def version(self): return self.db.execute("SELECT version FROM meta").fetchone()[0]
     def bump(self): self.db.execute("UPDATE meta SET version=version+1")
@@ -64,9 +66,9 @@ class Core:
             if f not in REGISTRY[r]: fail("CLI_FATHER_UNKNOWN","Unknown FATHER",allowed=list(REGISTRY[r]),next_argv=["cluster","help","command",r])
             if not isinstance(target,str) or not target: fail("CLI_CHILD_REQUIRED","CHILD is required")
             allowed_options={
-                ("write","mount"):{"path"},("write","permission"):{"mask","expected_version","cascade"},
+                ("write","mount"):{"path","account"},("write","permission"):{"mask","expected_version","cascade"},
                 ("write","approval"):{"approve"},("write","file"):{"create","data","expected_version"},
-                ("delete","file"):{"confirm","expected_version"},("delete","mount"):{"confirm"},
+                ("delete","file"):{"confirm","expected_version"},("delete","mount"):{"confirm","account"},
                 ("search","file"):{"query"},("search","content"):{"query"}
             }.get((r,f),set())
             if set(opts)-allowed_options: fail("CLI_OPTION_UNKNOWN","Unsupported option",allowed=sorted(allowed_options))
@@ -115,6 +117,9 @@ class Core:
             return result
         if r=="write" and f=="mount":
             if actor!="owner": fail("ACCESS_DENIED","Owner approval required")
+            if "account" in o:
+                if "path" in o:fail("INVALID_ARGUMENT","Grant an existing mount; omit path.")
+                return workspaces.grant(self.db,o["account"],t)
             if not ALIAS.fullmatch(t): fail("INVALID_ARGUMENT","Invalid alias")
             p=mount_root(o.get("path")); s=p.stat()
             if p==self.state or p in self.state.parents or self.state in p.parents: fail("PATH_OUT_OF_SCOPE","Cannot mount service state")
@@ -128,7 +133,10 @@ class Core:
             return {"alias":t.lower(),"policy_version":self.version()}
         if r=="delete" and f=="mount":
             if actor!="owner" or o.get("confirm") is not True: fail("ACCESS_DENIED","Owner confirmation required")
+            if "account" in o:return workspaces.grant(self.db,o["account"],t,revoke=True)
+            t=t.lower()
             with self.db:
+                workspaces.release_mount(self.db,t)
                 self.db.execute("DELETE FROM mounts WHERE alias=?",(t,)); self.db.execute("DELETE FROM policies WHERE alias=?",(t,)); self.bump()
             return {"unmounted":t}
         if r=="write" and f=="approval":

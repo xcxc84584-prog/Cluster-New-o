@@ -6,6 +6,7 @@ from .core import Core
 from .contracts import ClusterError
 from .Plugin.P06_SessionTask.Task.accounts import Accounts
 from .Linker.L01_UI.accounts import handle, cookie
+from .Plugin.P07_UnifiedLog.Task.storage import query
 UI=Path(__file__).resolve().parent.parent/"ui"
 class Server(HTTPServer):
     def __init__(self,port,core,tokens):
@@ -57,6 +58,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         role=self.actor()
         if not role: self.send(401,{"status":"ERROR","error":{"code":"AUTH_REQUIRED"}}); return
+        if self.path in ("/api/v1/log-page","/admin/v1/log-page"):
+            if role != ("admin" if self.path.startswith("/admin/") else "owner"):
+                self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}});return
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                if not 0<n<=8192:raise ValueError()
+                data=json.loads(self.rfile.read(n))
+                if not isinstance(data,dict):raise ValueError()
+                result=query(self.server.core.db,admin=role=="admin",before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"))
+                self.send(200,{"status":"OK","output":result})
+            except ClusterError as e:self.send(400,{"status":"ERROR","error":e.as_dict()})
+            except (ValueError,TypeError):self.send(400,{"status":"ERROR","error":{"code":"INVALID_ARGUMENT"}})
+            return
         if self.path not in ("/api/v1/commands","/admin/v1/audit"):
             self.send(404,{"error":"NOT_FOUND"}); return
         if (self.path=="/admin/v1/audit")!=(role=="admin"):

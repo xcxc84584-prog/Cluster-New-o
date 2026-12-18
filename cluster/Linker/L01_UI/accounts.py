@@ -4,6 +4,8 @@ from http.cookies import SimpleCookie, CookieError
 from ...contracts import ClusterError, fail
 from ...audit import Chain
 from ..L05_Log.queries import account_logs
+from ...Plugin.P07_UnifiedLog.Task.storage import query
+from ...Plugin.P03_Mount.Task import workspaces
 from ...Plugin.P06_SessionTask.Task.accounts import TTL, SESSION_TTL
 
 def cookie(handler,key):
@@ -23,7 +25,15 @@ def handle(handler,action,data):
         return {"status":"OK","output":store.guest_info(guest)},[]
     if action=="session":
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
-        return {"status":"OK","output":account},[]
+        restored=store.guest_info(guest) if account["kind"]=="visitor" and guest else None
+        headers=[header("cluster_visitor",guest,TTL)] if restored and restored["id"]==account["id"] else []
+        return {"status":"OK","output":account},headers
+    if action=="workspace-command":
+        if not account:fail("AUTH_REQUIRED","Sign in to continue.")
+        return {"status":"OK","output":workspaces.command(store.db,account["id"],data)},[]
+    if action=="log-page":
+        if not account:fail("AUTH_REQUIRED","Sign in to continue.")
+        return {"status":"OK","output":query(store.db,actor=account["id"],before=data.get("before"),limit=data.get("limit",25),filters=data.get("filters"),run=data.get("run"))},[]
     if action=="logs":
         if not account:fail("AUTH_REQUIRED","Sign in to continue.")
         return {"status":"OK","output":account_logs(store.db,account)},[]

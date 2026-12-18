@@ -2,10 +2,11 @@
 import re, secrets, time, uuid
 from ....contracts import fail
 from ....audit import Chain
+from ...P03_Mount.Task import workspaces
 from .credentials import token, token_hash, password_hash, verify
 
 TTL=7*86400
-SESSION_TTL=86400
+SESSION_TTL=30*86400
 class Accounts:
     def __init__(self,db,clock=time.time):
         self.db=db; self.clock=clock
@@ -14,6 +15,7 @@ class Accounts:
         CREATE TABLE IF NOT EXISTS account_sessions(hash TEXT PRIMARY KEY,account_id TEXT,expires REAL);
         CREATE INDEX IF NOT EXISTS account_sessions_account ON account_sessions(account_id);
         """)
+        workspaces.initialize(db)
         self.expire()
     def expire(self):
         now=self.clock()
@@ -24,6 +26,7 @@ class Accounts:
             with self.db:
                 self.db.execute("UPDATE accounts SET expired=1,guest_hash=NULL WHERE id=?",(aid,))
                 self.db.execute("DELETE FROM account_sessions WHERE account_id=?",(aid,))
+                workspaces.release(self.db,aid)
             c.end(visibility=3)
         with self.db: self.db.execute("DELETE FROM account_sessions WHERE expires<=?",(now,))
     def info(self,aid):
@@ -33,7 +36,12 @@ class Accounts:
         self.expire()
         if not raw or len(raw)>128:return None
         row=self.db.execute("SELECT account_id FROM account_sessions WHERE hash=? AND expires>?",(token_hash(raw),self.clock())).fetchone()
-        return self.info(row[0]) if row else None
+        account=self.info(row[0]) if row else None
+        # A browser actively resuming its visitor session renews the idle lifetime.
+        if account and account["kind"]=="visitor" and self.clock()-account["last_login"]>=3600:
+            with self.db:self.db.execute("UPDATE accounts SET last_login=? WHERE id=?",(self.clock(),account["id"]))
+            account=self.info(account["id"])
+        return account
     def guest_info(self,raw):
         self.expire()
         if not raw or len(raw)>128:return None

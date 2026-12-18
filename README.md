@@ -1,4 +1,4 @@
-# Cluster New-o — v0.1.1 development milestone
+# Cluster New-o — v0.1.2 development milestone
 
 A local-first implementation of the supplied Cluster Architecture PRD and LOG V1.27 prototype. This is **trusted-local development only**; do not expose it to an untrusted agent or the public network. Windows OS-level isolation and hostile concurrent filesystem mutation protection are not yet verified. Arbitrary execution is disabled.
 
@@ -20,9 +20,19 @@ Optional editable CLI install: `python -m pip install -e .`, then `cluster read 
 
 ## Account workflow
 
-Register, sign in, or continue as a guest from the supplied V13 login page (visual version v0.0.1). Passwords use salted scrypt, random session and visitor secrets are stored only as hashes, and browser cookies are HttpOnly and SameSite=Strict on loopback HTTP. Same-origin POST is required. Sessions expire after 24 hours; a guest's opaque persistent cookie allows re-entry for seven days after the last successful guest entry. Expiration sweeps at startup and on account requests; it revokes sessions, releases the visitor credential and retains audit records. Guest logout does not remove the reuse credential. An expired visitor is never reassigned to another browser.
+Register, sign in, or continue as a guest from the supplied V13 login page (visual version v0.0.1). Passwords use salted scrypt, random session and visitor secrets are stored only as hashes, and browser cookies are HttpOnly and SameSite=Strict on loopback HTTP. Same-origin POST is required. New sessions expire after 30 days (existing sessions retain their original expiry); valid browser sessions resume after reload or service restart. A guest's opaque cookie supports reuse after logout for seven days; active session use refreshes the idle lifetime at most once per hour. Expiration sweeps at startup and on account requests; it revokes sessions, releases the visitor credential and account mount/policy references and retains audit records. Guest logout does not remove the reuse credential. An expired visitor is never reassigned to another browser.
 
-The registered/guest workspace shows only its own local authentication events. It is not an Owner or Agent credential and cannot mount or read files through the legacy command API. Per-account mount ownership and per-account agent token issuance are future work. The local Owner view retains legacy Owner/Agent logs, and Admin audits remain restricted to the separate Admin API. Authentication errors contain guided codes and, for audited attempts, matching event and chain IDs. No raw credentials are logged.
+The registered/guest workspace shows its own local events, mounted aliases and inherited account-specific permission tree. The local operator explicitly grants an already-mounted directory; the account cannot mount arbitrary filesystem paths. Account-specific policy changes do not change legacy Agent policy. Agent token issuance and enforcement of account-specific policy for AI calls are not yet implemented.
+
+From a trusted local Owner terminal, first create a mount, then grant it to the account ID shown on the account label (hover for ID):
+
+```text
+cluster write mount work --path "C:\test-work"
+cluster write mount work --account account:ACCOUNT_ID
+cluster delete mount work --account account:ACCOUNT_ID --confirm
+```
+
+The grant is persistent across logout and process restart. Unmounting the physical directory revokes all account references; expired guests lose references and policies, not original files. The local Owner view retains legacy Owner/Agent logs and Admin audits remain restricted to the separate Admin API.
 
 ## Source layout
 
@@ -52,7 +62,23 @@ Mask 12 = RA + WA. Read returns base64 bytes and a SHA-256 content version. Over
 
 ## Logs
 
-SQLite WAL, canonical shared event envelope, local and admin projection tables. Admin-only events are excluded from the Owner endpoint; Admin token can use `CLUSTER_ROLE=admin` and `cluster read log ALL`. Same stored bytes for both destinations on LA. Admin store currently resides **on the same local trusted service**, not a deployed remote audit service or tamper-resistant backend. Query window: most recent 5000 records. UI currently refreshes this bounded window, not production server-side aggregation/paging. The original logo reference is preserved separately and the supplied V13 login logo is integrated.
+SQLite WAL with one lossless event occurrence per event ID and a content-addressed dictionary of stable event template fields. Both local and admin views reconstruct the same canonical envelope, with visibility enforced before retrieval. The old projection tables migrate transactionally at startup; existing events are preserved, and conflicting duplicate event IDs abort migration. Existing SQLite free pages may remain allocated (an offline backup and VACUUM can reclaim them).
+
+Log UI loads 25 events at a time, with cursor pagination and server filtering. Chain details load only when expanded (up to 1000 events in the UI); export and charts operate on the current page, not the entire history. The compatibility CLI retains the last-5000 window. Admin uses the separate Admin token and endpoint. Full global aggregate and export are not yet implemented. Remote synchronization is not automatically enabled.
+
+## Neon bootstrap
+
+`db/neon/001_initial.sql` defines account metadata, devices, session digests, device-scoped mount references, permissions, event templates, admin-only occurrences and receipt records. The schema is idempotent and revokes PUBLIC access. It contains **no actual user data, credentials or local paths**. This is a foundation only: local SQLite remains authoritative until a tested synchronization and auth service exists.
+
+Apply through Neon SQL Editor to a dedicated project, or use the optional operator command from the repo root:
+
+```powershell
+python -m pip install ".[neon]"
+# Set CLUSTER_NEON_DATABASE_URL locally through a trusted secret channel, sslmode=verify-full.
+python -m cluster.Plugin.P08_CloudStorage.Task.bootstrap
+```
+
+Do not store the URL or password in Git, HTML, logs, or chat. Do not automatically sync local filesystem contents.
 
 ## Verification
 
@@ -64,6 +90,6 @@ CI definition covers Windows and Ubuntu. Tests cover 256 permission masks, actua
 
 ## Deliberate limitations
 
-Python standard library for this milestone (C++20 production engine not implemented). Single service process, local role-token authentication and serialized operations; no separate OS security principal, arbitrary process execution, native handle-relative Windows traversal protection, raw-shell bypass prevention, or remote audit synchronization. Do not treat token roles as isolation from programs running under the same OS user. Trusted workspaces must not be concurrently modified by untrusted processes. Search restricted to one directory, 500 entries; file input limited to 8 MiB. Folder creation/deletion, file-root mounts, session/approval lists, durable full recovery and restoration, event chain DAG, log retention/compression, production package, idle expiration scheduling, login rate limiting, account-scoped mounts/agent sessions, crash-atomic authentication audit and full UI regression remain open. The prototype charts use actual loaded records, not synthetic sample data.
+Python standard library for this milestone (C++20 production engine not implemented). Single service process, local role-token authentication and serialized operations; no separate OS security principal, arbitrary process execution, native handle-relative Windows traversal protection, raw-shell bypass prevention, or remote audit synchronization. Do not treat token roles as isolation from programs running under the same OS user. Trusted workspaces must not be concurrently modified by untrusted processes. Search restricted to one directory, 500 entries; file input limited to 8 MiB. Folder creation/deletion, file-root mounts, session/approval lists, durable full recovery and restoration, event chain DAG, log retention/compression, production package, idle expiration scheduling, login rate limiting, account-scoped agent sessions and cloud synchronization, crash-atomic authentication audit and full UI regression remain open. The prototype charts use actual loaded records, not synthetic sample data.
 
 PRD-01/03/06/08/09/11/12/13/16/17/18 have initial implementation portions; none are declared fully accepted against the complete PRD. See docs/architecture-v1.0.md for the supplied target contract.

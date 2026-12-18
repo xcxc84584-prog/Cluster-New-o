@@ -1,5 +1,5 @@
 """Versioned command and permission contracts (single registry)."""
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 REGISTRY = {
     "read": ("file","folder","permission","mount","log","chain","task"),
     "write": ("file","folder","permission","mount","approval","config"),
