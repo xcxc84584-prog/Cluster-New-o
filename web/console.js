@@ -27,6 +27,11 @@ async function refresh() {
     $("dbStatus").textContent="未知";
   }
   const capabilities=results[1];
+  if(capabilities.status==="fulfilled" && capabilities.value.status==="OK") {
+    const features=capabilities.value.features || {};
+    if(features.cloud_auth?.available!==true) $("authStatus").textContent="尚未啟用";
+    if(features.database?.available!==true) $("dbStatus").textContent="尚未驗證";
+  }
   $("cloudLogin").disabled=true; // Real cloud login and secure session handling are not implemented.
   $("cloudLogin").dataset.available="false";
   $("localStatus").textContent="僅能由本機頁面驗證（未公開跨來源存取）";
@@ -42,7 +47,7 @@ const translations = {
  fr:{subtitle:"Console Cluster · Base",theme:"Thème",language:"Langue",cloudLabel:"API cloud : ",localLabel:"Passerelle locale : ",authLabel:"Compte cloud : ",dbLabel:"Base de données : ",workspace:"Espace de travail",permissions:"Autorisations",logs:"Journaux",refresh:"Actualiser",login:"Connexion",loginTitle:"Connexion à Cluster",loginHint:"La connexion cloud n’est pas activée. Démarrez la passerelle locale. Cette page ne collecte aucun identifiant.",localLogin:"Connexion locale",cloudLogin:"Connexion cloud (indisponible)",close:"Fermer"},
  ja:{subtitle:"Cluster コンソール · 基本版",theme:"テーマ",language:"言語",cloudLabel:"クラウド API：",localLabel:"ローカル Gateway：",authLabel:"クラウドアカウント：",dbLabel:"データベース：",workspace:"ワークスペース",permissions:"権限",logs:"ログ",refresh:"更新",login:"ログイン",loginTitle:"Cluster にログイン",loginHint:"クラウドログインは未対応です。ローカル Gateway を起動してください。このページは認証情報を収集しません。",localLogin:"ローカルログイン",cloudLogin:"クラウドログイン（未対応）",close:"閉じる"},
  es:{subtitle:"Consola Cluster · Base",theme:"Tema",language:"Idioma",cloudLabel:"API en la nube: ",localLabel:"Gateway local: ",authLabel:"Cuenta: ",dbLabel:"Base de datos: ",workspace:"Espacio de trabajo",permissions:"Permisos",logs:"Registros",refresh:"Actualizar",login:"Iniciar sesión",loginTitle:"Entrar a Cluster",loginHint:"El inicio de sesión en la nube no está disponible. Inicie el Gateway local. Esta página no recopila credenciales.",localLogin:"Inicio local",cloudLogin:"Inicio en nube (no disponible)",close:"Cerrar"},
- hi:{subtitle:"Cluster कंसोल · आधार",theme:"थीम",language:"भाषा",cloudLabel:"क्लाउड API: ",localLabel:"लोकल Gateway: ",authLabel:"क्लाउड खाता: ",dbLabel:"डेटाबेस: ",workspace:"कार्यस्थान",permissions:"अनुमतियाँ",logs:"लॉग",refresh:"रीफ़्रेश"}
+ hi:{subtitle:"Cluster कंसोल · आधार",theme:"थीम",language:"भाषा",cloudLabel:"क्लाउड API: ",localLabel:"लोकल Gateway: ",authLabel:"क्लाउड खाता: ",dbLabel:"डेटाबेस: ",workspace:"कार्यस्थान",permissions:"अनुमतियाँ",logs:"लॉग",refresh:"रीफ़्रेश",login:"लॉग इन",loginTitle:"Cluster में लॉग इन",loginHint:"क्लाउड लॉगिन अभी उपलब्ध नहीं है। लोकल Gateway शुरू करें। यह पेज पासवर्ड नहीं लेता।",localLogin:"लोकल लॉगिन",cloudLogin:"क्लाउड लॉगिन (उपलब्ध नहीं)",close:"बंद करें"}
 };
 function preference(key,allowed,fallback){
  try { const value=localStorage.getItem("cluster."+key);return allowed.includes(value)?value:fallback; }
