@@ -44,6 +44,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200,path.read_bytes(),"text/html; charset=utf-8"); return
         self.send(404,{"error":"NOT_FOUND"})
     def do_POST(self):
+        # Consume a bounded request body before early authorization responses.
+        # Closing a TCP socket with unread POST data can reset the response on Windows.
+        max_body=12*1024*1024 if self.path in ("/api/v1/commands","/admin/v1/audit") else 8192
+        try:
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding"):raise ValueError()
+            count=int(lengths[0])
+            if not 0<count<=max_body:raise ValueError()
+            self.connection.settimeout(10)
+            body=self.rfile.read(count)
+            if len(body)!=count:raise ValueError()
+        except (ValueError,OSError):
+            self.close_connection=True
+            self.send(400,{"status":"ERROR","error":{"code":"INVALID_ARGUMENT"}})
+            return
         origin=self.headers.get("Origin")
         if not self.valid_host() or origin not in (None,"http://"+self.headers.get("Host","")):
             self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}}); return
@@ -52,9 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin!="http://"+self.headers.get("Host",""):
                 self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}}); return
             try:
-                count=int(self.headers.get("Content-Length","0"))
-                if not 0<count<=8192: raise ValueError()
-                data=json.loads(self.rfile.read(count))
+                data=json.loads(body)
                 if not isinstance(data,dict): raise ValueError()
                 result,cookies=handle(self,self.path.rsplit("/",1)[-1],data)
                 self.send(200 if result["status"]=="OK" else 429 if result.get("error",{}).get("code")=="LOGIN_RATE_LIMIT" else 400,result,cookies=cookies)
@@ -74,9 +87,7 @@ class Handler(BaseHTTPRequestHandler):
             if role != ("admin" if self.path.startswith("/admin/") else "owner"):
                 self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}});return
             try:
-                n=int(self.headers.get("Content-Length","0"))
-                if not 0<n<=8192:raise ValueError()
-                data=json.loads(self.rfile.read(n))
+                data=json.loads(body)
                 if not isinstance(data,dict):raise ValueError()
                 if self.path=="/admin/v1/cloud-log-page":
                     result=remote_page(data)
@@ -97,9 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.path=="/admin/v1/audit")!=(role=="admin"):
             self.send(403,{"status":"ERROR","error":{"code":"ACCESS_DENIED"}}); return
         try:
-            count=int(self.headers.get("Content-Length","0"))
-            if not 0<count<=12*1024*1024: raise ValueError()
-            req=json.loads(self.rfile.read(count))
+            req=json.loads(body)
             if not isinstance(req,dict) or any(not isinstance(req.get(k),str) for k in ("root","father","child")): raise ValueError()
             outcome=self.server.core.execute(role,req,scope=scope)
             self.send(200,outcome)

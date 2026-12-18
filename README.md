@@ -1,4 +1,4 @@
-# Cluster New-o — v0.1.4 development milestone
+# Cluster New-o — v0.1.4.post1 development milestone
 
 A local-first implementation of the supplied Cluster Architecture PRD and LOG V1.27 prototype. This is **trusted-local development only**; do not expose it to an untrusted agent or the public network. Windows OS-level isolation and hostile concurrent filesystem mutation protection are not yet verified. Arbitrary execution is disabled.
 
@@ -104,3 +104,6 @@ PRD-01/03/06/08/09/11/12/13/16/17/18 have initial implementation portions; none 
 Gateway OS lock prevents a second service using the same state. Scoped credentials are revalidated before command replay; expired visitor approvals are revoked. Login failure throttling persists across restart (8 failures per normalized account or 60 global per five-minute window). Paths reject ambiguous Windows names and tilde aliases conservatively. Creation stages bytes then publishes with atomic no-clobber hardlink on supported filesystems. Writes/deletes recheck identity/content; POSIX directory updates are fsynced. Journal reconciliation marks interrupted commits DONE only when matching published inode and content can be established; otherwise UNKNOWN without replay. Crash between publication and staging-link cleanup can remain UNKNOWN. External concurrent mutation, mount replacement races, native Windows handle security, and power-loss guarantees on Windows remain unverified. Arbitrary execution remains disabled.
  
 All write/delete/exec command chains now use dual visibility; admin queries themselves produce admin-only audit records. Content digests and a bounded integrity API detect local consistency mismatches; migration baselines existing records. These hashes are not signatures and cannot prove resistance to privileged DB edits or wholesale deletions. The optional read-only Neon adapter uses a separate server-side credential and the existing reader role. Live TLS connectivity has not been tested with configured credentials.
+
+### v0.1.4.post1 Windows HTTP hotfix
+Bounded POST bodies are consumed before authorization rejection to avoid TCP resets with unread request data. This is a patch release, not completion of the planned Security Core PRD.
