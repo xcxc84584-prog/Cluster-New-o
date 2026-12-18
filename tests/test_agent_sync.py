@@ -45,6 +45,26 @@ class TestAgentSync(unittest.TestCase):
         agents.revoke(self.db,self.a,a["id"])
         self.assertIsNone(agents.authenticate(self.db,a["token"]))
         self.assertIsNotNone(agents.authenticate(self.db,b["token"]))
+    def test_device_records_persist_revoke_and_backfill(self):
+        issued=agents.issue(self.db,self.a)
+        row=self.db.execute("SELECT id,revoked FROM agent_devices WHERE agent_id=?",(issued["id"],)).fetchone()
+        self.assertTrue(row[0].startswith("device:"))
+        self.assertEqual(row[1],0)
+        self.assertEqual(agents.authenticate(self.db,issued["token"]),(issued["id"],self.a))
+        # Device revocation is independently enforced even while token is live.
+        with self.db:
+            self.db.execute("UPDATE agent_devices SET revoked=1 WHERE agent_id=?",(issued["id"],))
+        self.assertIsNone(agents.authenticate(self.db,issued["token"]))
+        agents.revoke(self.db,self.a,issued["id"])
+        self.assertEqual(self.db.execute("SELECT revoked FROM agent_devices WHERE agent_id=?",(issued["id"],)).fetchone()[0],1)
+        # A legacy pre-device token must be migrated, not silently disabled.
+        legacy=agents.issue(self.db,self.a)
+        with self.db:self.db.execute("DELETE FROM agent_devices WHERE agent_id=?",(legacy["id"],))
+        self.assertIsNone(agents.authenticate(self.db,legacy["token"]))
+        agents.initialize(self.db)
+        self.assertEqual(agents.authenticate(self.db,legacy["token"]),(legacy["id"],self.a))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM agent_devices WHERE agent_id=?",(legacy["id"],)).fetchone()[0],1)
+
     def test_ack_retry_and_metadata_delta(self):
         c=Chain(self.db,self.a,"test");local=c.event("TEST","Local only",visibility=1);admin=c.event("TEST","Admin audit",visibility=3)
         class Remote:
