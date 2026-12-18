@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: '22'
       - name: Validate browser JavaScript syntax
-        run: node --check web/console.js
+        run: |
+          node --check web/console.js
+          node --test web/console.test.mjs
       - name: Verify console markup contract
         run: |
           python - <<'PY'
