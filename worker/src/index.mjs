@@ -10,7 +10,10 @@ function headersFor(request, env) {
     "Content-Type":"application/json; charset=utf-8",
     "Cache-Control":"no-store",
     "X-Content-Type-Options":"nosniff",
-    "Vary":"Origin"
+    "Vary":"Origin",
+    "Referrer-Policy":"no-referrer",
+    "X-Frame-Options":"DENY",
+    "Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
   });
   const origin = allowedOrigin(request,env);
   if(origin) {
