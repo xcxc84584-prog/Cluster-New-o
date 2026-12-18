@@ -65,6 +65,22 @@ class TestAgentSync(unittest.TestCase):
         self.assertEqual(agents.authenticate(self.db,legacy["token"]),(legacy["id"],self.a))
         self.assertEqual(self.db.execute("SELECT count(*) FROM agent_devices WHERE agent_id=?",(legacy["id"],)).fetchone()[0],1)
 
+    def test_revoked_device_cannot_approve_pending_write(self):
+        issued=agents.issue(self.db,self.a)
+        workspaces.command(self.db,self.a,cmd("write","permission","one:/",mask=8+64,expected_version=2))
+        call=lambda r,f,t,op=None,**o:self.core.execute(issued["id"],cmd(r,f,t,op,**o),scope=self.a)
+        read=call("read","file","one:/file.txt")["output"]
+        write=call("write","file","one:/file.txt","device-revoke-op",data="YQ==",expected_version=read["version"])
+        self.assertEqual(write["error"]["code"],"APPROVAL_REQUIRED")
+        approval_id=write["error"]["approval_id"]
+        with self.db:
+            self.db.execute("UPDATE agent_devices SET revoked=1 WHERE agent_id=?",(issued["id"],))
+        self.assertIsNone(agents.authenticate(self.db,issued["token"]))
+        self.assertFalse(any(x["id"]==approval_id for x in agents.approvals(self.db,self.a)))
+        with self.assertRaises(ClusterError):
+            agents.decide(self.db,self.a,approval_id,True)
+        self.assertEqual((self.root/"one"/"file.txt").read_text(),"real content")
+
     def test_ack_retry_and_metadata_delta(self):
         c=Chain(self.db,self.a,"test");local=c.event("TEST","Local only",visibility=1);admin=c.event("TEST","Admin audit",visibility=3)
         class Remote:
