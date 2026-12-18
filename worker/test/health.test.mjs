@@ -30,3 +30,15 @@ test("preflight allows only configured origins",async()=>{
  assert.equal(denied.status,403);
  assert.equal(denied.headers.get("Access-Control-Allow-Origin"),null);
 });
+
+test("capability contract never claims cloud authentication or local access",async()=>{
+ const r=await worker.fetch(req("/api/v1/capabilities",{headers:{Origin:env.ALLOWED_ORIGIN}}),env);
+ assert.equal(r.status,200);
+ const body=await r.json();
+ assert.equal(body.version,1);
+ assert.equal(body.features.cloud_auth.available,false);
+ assert.equal(body.features.cloud_files.available,false);
+ assert.equal(body.features.local_gateway.available,false);
+ assert.equal(body.local_gateway_exposed,false);
+ assert.equal(r.headers.get("Access-Control-Allow-Origin"),env.ALLOWED_ORIGIN);
+});
